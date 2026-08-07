@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
 import androidx.compose.foundation.style.Style
-import androidx.compose.foundation.style.rememberUpdatedStyleState
 import androidx.compose.foundation.style.styleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.ButtonGroup
@@ -34,6 +34,8 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ButtonGroupMenuState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -47,6 +49,7 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
@@ -64,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,23 +90,18 @@ private val TitleMaxWidth = 100.dp
 // Icon sizes
 private val IconSizeLarge = 24.dp   // 占位符
 private val IconSizeMedium = 18.dp  // 普通按钮
-private val IconSizeSmall = 16.dp   // 紧凑模式
 private val IconSizeCompact = 22.dp // 仅图标按钮
 
 // List item padding
-private val ListItemPaddingHorizontal = 12.dp
-private val ListItemPaddingVertical = 12.dp
 private val CompactPadding = 8.dp
 private val IconPadding = 8.dp
 private val IconTextSpacing = 4.dp
-private val ContentSpacing = 10.dp
 private val ButtonHeight = 40.dp
 private val ConnectedButtonMinWidth = 56.dp
 private val ConnectedCompactButtonMinWidth = 48.dp
 private val ConnectedButtonHorizontalPadding = 12.dp
 private const val SelectedButtonWeight = 1.24f
 private const val UnselectedButtonWeight = 1.0f
-private val VerticalItemSpacing = 12.dp
 private val MenuDividerPadding = 4.dp
 
 // ============ Helper Functions ============
@@ -190,72 +189,157 @@ private fun TitleSubtitleContent(
 
 data class SegmentedOption<T>(val value: T, val icon: ImageVector? = null, val label: String? = null)
 
+/**
+ * 统一分段设置行：一个 SegmentedListItem 外壳，尾部控件由参数组决定（互斥，按优先级解析）：
+ *  1. [checked] + [onCheckedChange]                → 开关（整行可点击切换）
+ *  2. [options] + [selectedValue] + [onSelected]   → 分段按钮组（[iconOnly]=true 仅图标+tooltip；
+ *                                                       [asDropdown]=true 渲染为下拉菜单）
+ *  3. [infoValue]                                  → 信息行（标题 + 右侧值）
+ *  4. [onClick]                                    → 可点击行
+ *  5. 其他                                         → 静态行
+ *
+ * 布局说明：分段按钮组模式的标题在 leading 窄栏（按钮组需占满整行宽度以驱动权重伸展动画，
+ * 而 SegmentedListItem 的 trailing 槽先于 content 测量、content 只能拿到剩余宽度），
+ * 其余模式标题在 content 区。
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
-fun SegmentedSwitchRow(
+fun SettingsRow(
     title: String,
     subtitle: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
     index: Int = 0,
     count: Int = 1,
     modifier: Modifier = Modifier,
-    style: Style = Style
+    style: Style = Style,
+    onClick: (() -> Unit)? = null,
+    // Switch
+    checked: Boolean? = null,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    // Info
+    infoValue: String? = null
 ) {
-    val styleState = rememberUpdatedStyleState(null) { it.isChecked = checked }
-    SegmentedListItem(
-        checked = false,
-        onCheckedChange = onCheckedChange,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-        trailingContent = { Switch(checked = checked, onCheckedChange = onCheckedChange) },
-        modifier = modifier.fillMaxWidth().styleable(styleState, VoxlyStyles.settingsRowStyle, style),
-        content = { Text(text = title, style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = subtitle?.let {
-            { Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun <T> SegmentedButtonRow(
-    title: String,
-    subtitle: String? = null,
-    options: List<SegmentedOption<T>>,
-    selectedValue: T,
-    onSelected: (T) -> Unit,
-    index: Int = 0,
-    count: Int = 1,
-    modifier: Modifier = Modifier,
-    style: Style = Style
-) {
-    SegmentedButtonImpl(
+    SettingsRowImpl<Any?>(
         title = title,
         subtitle = subtitle,
-        options = options,
-        selectedValue = selectedValue,
-        onSelected = onSelected,
         index = index,
         count = count,
         modifier = modifier,
-        titleStyle = null,
-        iconContentDescription = null,
-        style = style
+        style = style,
+        onClick = onClick,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        infoValue = infoValue
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
+/**
+ * 分段选择行：分段按钮组（[asDropdown]=false，默认）或下拉菜单（[asDropdown]=true）。
+ * [options] + [selectedValue] + [onSelected] 为必填；[iconOnly]=true 按钮组仅图标 + tooltip。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
-fun SegmentedInfoRow(
+fun <T> SettingsRow(
     title: String,
-    value: String,
+    subtitle: String? = null,
     index: Int = 0,
     count: Int = 1,
     modifier: Modifier = Modifier,
-    style: Style = Style
+    style: Style = Style,
+    options: List<SegmentedOption<T>>,
+    selectedValue: T,
+    onSelected: (T) -> Unit,
+    asDropdown: Boolean = false,
+    iconOnly: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    SettingsRowImpl(
+        title = title,
+        subtitle = subtitle,
+        index = index,
+        count = count,
+        modifier = modifier,
+        style = style,
+        onClick = onClick,
+        options = options,
+        selectedValue = selectedValue,
+        onSelected = onSelected,
+        asDropdown = asDropdown,
+        iconOnly = iconOnly
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
+@Composable
+private fun <T> SettingsRowImpl(
+    title: String,
+    subtitle: String? = null,
+    index: Int = 0,
+    count: Int = 1,
+    modifier: Modifier = Modifier,
+    style: Style = Style,
+    onClick: (() -> Unit)? = null,
+    checked: Boolean? = null,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    options: List<SegmentedOption<T>> = emptyList(),
+    selectedValue: T? = null,
+    onSelected: ((T) -> Unit)? = null,
+    asDropdown: Boolean = false,
+    iconOnly: Boolean = false,
+    infoValue: String? = null
+) {
+    val switchMode = checked != null && onCheckedChange != null
+    val selectionMode = options.isNotEmpty() && selectedValue != null && onSelected != null
+    val rowOnClick: () -> Unit = when {
+        onClick != null -> onClick
+        switchMode -> ({ onCheckedChange(!checked) })
+        else -> ({})
+    }
+    if (selectionMode && !asDropdown) {
+        SettingsButtonGroupRow(
+            title = title,
+            subtitle = subtitle,
+            options = options,
+            selectedValue = selectedValue,
+            onSelected = onSelected,
+            iconOnly = iconOnly,
+            index = index,
+            count = count,
+            modifier = modifier,
+            style = style
+        )
+    } else {
+        SettingsTextRow(
+            title = title,
+            subtitle = subtitle,
+            index = index,
+            count = count,
+            modifier = modifier,
+            style = style,
+            onClick = rowOnClick,
+            trailing = {
+                when {
+                    switchMode -> Switch(checked = checked, onCheckedChange = onCheckedChange)
+                    selectionMode -> SettingsDropdownTrailing(options, selectedValue, onSelected)
+                    infoValue != null -> Text(infoValue, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
+@Composable
+private fun <T> SettingsButtonGroupRow(
+    title: String,
+    subtitle: String?,
+    options: List<SegmentedOption<T>>,
+    selectedValue: T,
+    onSelected: (T) -> Unit,
+    iconOnly: Boolean,
+    index: Int,
+    count: Int,
+    modifier: Modifier,
+    style: Style
 ) {
     SegmentedListItem(
         onClick = {},
@@ -263,24 +347,24 @@ fun SegmentedInfoRow(
         colors = ListItemDefaults.colors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
-        leadingContent = { Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-        trailingContent = { Text(value) },
+        leadingContent = { TitleSubtitleContent(title, subtitle, MaterialTheme.typography.bodyLarge, Modifier.widthIn(max = TitleMaxWidth)) },
+        trailingContent = { SettingsButtonGroupTrailing(options, selectedValue, onSelected, iconOnly) },
         modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style),
         content = {}
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
-fun SegmentedClickableRow(
+private fun SettingsTextRow(
     title: String,
-    subtitle: String? = null,
-    trailingContent: @Composable (() -> Unit)? = null,
+    subtitle: String?,
+    index: Int,
+    count: Int,
+    modifier: Modifier,
+    style: Style,
     onClick: () -> Unit,
-    index: Int = 0,
-    count: Int = 1,
-    modifier: Modifier = Modifier,
-    style: Style = Style
+    trailing: @Composable (() -> Unit)? = null
 ) {
     SegmentedListItem(
         onClick = onClick,
@@ -288,7 +372,7 @@ fun SegmentedClickableRow(
         colors = ListItemDefaults.colors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
-        trailingContent = trailingContent,
+        trailingContent = trailing,
         modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style),
         content = { Text(text = title, style = MaterialTheme.typography.bodyLarge) },
         supportingContent = subtitle?.let {
@@ -297,179 +381,57 @@ fun SegmentedClickableRow(
     )
 }
 
-/**
- * Segmented row with segmented button group for selecting one option.
- * Uses SingleChoiceSegmentedButtonRow with SegmentedButton for M3E Expressive style.
- */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun <T> SegmentedButton(
-    title: String,
-    subtitle: String? = null,
+private fun <T> SettingsButtonGroupTrailing(
     options: List<SegmentedOption<T>>,
     selectedValue: T,
     onSelected: (T) -> Unit,
-    index: Int = 0,
-    count: Int = 1,
-    modifier: Modifier = Modifier,
-    style: Style = Style
+    iconOnly: Boolean
 ) {
-    SegmentedButtonImpl(
-        title = title,
-        subtitle = subtitle,
-        options = options,
+    val animatedWeights = rememberConnectedButtonWeights(
+        options = options.map { it.value },
         selectedValue = selectedValue,
-        onSelected = onSelected,
-        index = index,
-        count = count,
-        modifier = modifier,
-        titleStyle = MaterialTheme.typography.bodyLarge,
-        iconContentDescription = { it.label ?: "" },
-        style = style
+        selectedWeight = if (iconOnly) 1.18f else SelectedButtonWeight
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
-@Composable
-private fun <T> SegmentedButtonImpl(
-    title: String,
-    subtitle: String?,
-    options: List<SegmentedOption<T>>,
-    selectedValue: T,
-    onSelected: (T) -> Unit,
-    index: Int,
-    count: Int,
-    modifier: Modifier,
-    titleStyle: androidx.compose.ui.text.TextStyle?,
-    iconContentDescription: ((SegmentedOption<T>) -> String)?,
-    style: Style = Style
-) {
-    SegmentedListItem(
-        onClick = {},
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-        trailingContent = {
-            val animatedWeights = rememberConnectedButtonWeights(
-                options = options.map { it.value },
-                selectedValue = selectedValue
-            )
-            // Using ButtonGroup with ToggleButton for M3E Connected style (replaces deprecated SegmentedButton)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                ButtonGroup(
-                    overflowIndicator = { menuState ->
-                        DefaultButtonGroupOverflowIndicator(menuState)
-                    },
-                    horizontalArrangement = ConnectedButtonArrangement
-                ) {
-                    options.forEachIndexed { btnIndex, option ->
-                        val isSelected = option.value == selectedValue
-                        val buttonModifier = Modifier
-                            .weight(animatedWeights[btnIndex])
-                            .defaultMinSize(
-                                minWidth = ConnectedButtonMinWidth,
-                                minHeight = ButtonHeight
-                            )
-                        customItem(
-                            buttonGroupContent = {
-                                val shapes = getConnectedButtonShapes(options, btnIndex)
-                                ToggleButton(
-                                    checked = isSelected,
-                                    onCheckedChange = { if (it) onSelected(option.value) },
-                                    modifier = buttonModifier,
-                                    contentPadding = PaddingValues(
-                                        horizontal = ConnectedButtonHorizontalPadding,
-                                        vertical = CompactPadding
-                                    ),
-                                    shapes = shapes
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        ButtonGroup(
+            overflowIndicator = { menuState ->
+                DefaultButtonGroupOverflowIndicator(menuState)
+            },
+            horizontalArrangement = ConnectedButtonArrangement
+        ) {
+            options.forEachIndexed { btnIndex, option ->
+                val isSelected = option.value == selectedValue
+                val buttonModifier = Modifier
+                    .weight(animatedWeights[btnIndex])
+                    .defaultMinSize(
+                        minWidth = if (iconOnly) ConnectedCompactButtonMinWidth else ConnectedButtonMinWidth,
+                        minHeight = ButtonHeight
+                    )
+                customItem(
+                    buttonGroupContent = {
+                        val shapes = getConnectedButtonShapes(options, btnIndex)
+                        if (iconOnly) {
+                            val tooltipState = rememberTooltipState()
+                            Box {
+                                TooltipBox(
+                                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
+                                    tooltip = { PlainTooltip { Text(option.label ?: "") } },
+                                    state = tooltipState
                                 ) {
-                                    option.icon?.let { icon ->
-                                        Icon(icon, iconContentDescription?.invoke(option), Modifier.size(IconSizeMedium))
-                                        Spacer(Modifier.width(IconTextSpacing))
+                                    ToggleButton(
+                                        checked = isSelected,
+                                        onCheckedChange = { if (it) onSelected(option.value) },
+                                        modifier = buttonModifier,
+                                        contentPadding = PaddingValues(CompactPadding),
+                                        shapes = shapes
+                                    ) {
+                                        option.icon?.let { Icon(it, option.label, Modifier.size(IconSizeCompact)) }
                                     }
-                                    Text(option.label ?: "", style = MaterialTheme.typography.labelMedium)
                                 }
-                            },
-                            menuContent = { state ->
-                                DropdownMenuItem(
-                                    text = { Text(option.label ?: "") },
-                                    leadingIcon = option.icon?.let { icon ->
-                                        {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = iconContentDescription?.invoke(option)
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        onSelected(option.value)
-                                        state.dismiss()
-                                    }
-                                )
                             }
-                        )
-                    }
-                }
-            }
-        },
-        modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style),
-        content = { Text(text = title, style = titleStyle ?: MaterialTheme.typography.bodyLarge) },
-        supportingContent = subtitle?.let {
-            { Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-    )
-}
-
-
-/**
- * Segmented row with connected button group for selecting one option.
- * Uses ButtonGroup with ToggleButton for M3E Expressive Connected style.
- * Features weight animation for expressive feel.
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
-@Composable
-fun <T> ConnectedButtonGroupRow(
-    title: String,
-    subtitle: String? = null,
-    options: List<SegmentedOption<T>>,
-    selectedValue: T,
-    onSelected: (T) -> Unit,
-    index: Int = 0,
-    count: Int = 1,
-    modifier: Modifier = Modifier,
-    style: Style = Style
-) {
-    SegmentedListItem(
-        onClick = {},
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-    leadingContent = { TitleSubtitleContent(title, subtitle, MaterialTheme.typography.bodyLarge, Modifier.widthIn(max = TitleMaxWidth)) },
-    trailingContent = {
-        val animatedWeights = rememberConnectedButtonWeights(
-            options = options.map { it.value },
-            selectedValue = selectedValue
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            ButtonGroup(
-                overflowIndicator = { menuState ->
-                    DefaultButtonGroupOverflowIndicator(menuState)
-                },
-                horizontalArrangement = ConnectedButtonArrangement
-            ) {
-                options.forEachIndexed { btnIndex, option ->
-                    val isSelected = option.value == selectedValue
-                    val buttonModifier = Modifier
-                        .weight(animatedWeights[btnIndex])
-                        .defaultMinSize(
-                            minWidth = ConnectedButtonMinWidth,
-                            minHeight = ButtonHeight
-                        )
-                    customItem(
-                        buttonGroupContent = {
-                            val shapes = getConnectedButtonShapes(options, btnIndex)
+                        } else {
                             ToggleButton(
                                 checked = isSelected,
                                 onCheckedChange = { if (it) onSelected(option.value) },
@@ -480,176 +442,12 @@ fun <T> ConnectedButtonGroupRow(
                                 ),
                                 shapes = shapes
                             ) {
-                                option.icon?.let { Icon(it, option.label, Modifier.size(IconSizeMedium)); Spacer(Modifier.width(IconTextSpacing)) }
+                                option.icon?.let { icon ->
+                                    Icon(icon, option.label, Modifier.size(IconSizeMedium))
+                                    Spacer(Modifier.width(IconTextSpacing))
+                                }
                                 Text(option.label ?: "", style = MaterialTheme.typography.labelMedium)
                             }
-                        },
-                        menuContent = { state ->
-                            DropdownMenuItem(
-                                text = { Text(option.label ?: "") },
-                                leadingIcon = option.icon?.let { icon ->
-                                    { Icon(icon, option.label) }
-                                },
-                                onClick = {
-                                    onSelected(option.value)
-                                    state.dismiss()
-                                }
-                            )
-                        }
-                    )
-                }
-            }
-        }
-    },
-    modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style),
-    content = {}
-    )
-}
-
-/**
- * Segmented row with compact connected button group - no spacing between buttons.
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
-@Composable
-fun <T> ConnectedButtonGroupRowCompact(
-    title: String,
-    subtitle: String? = null,
-    options: List<SegmentedOption<T>>,
-    selectedValue: T,
-    onSelected: (T) -> Unit,
-    index: Int = 0,
-    count: Int = 1,
-    modifier: Modifier = Modifier,
-    style: Style = Style
-) {
-    SegmentedListItem(
-        onClick = {},
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-    leadingContent = { TitleSubtitleContent(title, subtitle, MaterialTheme.typography.bodyLarge, Modifier.widthIn(max = TitleMaxWidth)) },
-    trailingContent = {
-        val animatedWeights = rememberConnectedButtonWeights(
-            options = options.map { it.value },
-            selectedValue = selectedValue,
-            selectedWeight = 1.16f
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            // Compact mode: no spacing between buttons
-            ButtonGroup(
-                overflowIndicator = { menuState ->
-                    DefaultButtonGroupOverflowIndicator(menuState)
-                },
-                horizontalArrangement = ConnectedButtonArrangement
-            ) {
-                options.forEachIndexed { btnIndex, option ->
-                    val isSelected = option.value == selectedValue
-                    val buttonModifier = Modifier
-                        .weight(animatedWeights[btnIndex])
-                        .defaultMinSize(
-                            minWidth = ConnectedCompactButtonMinWidth,
-                            minHeight = ButtonHeight
-                        )
-                    customItem(
-                        buttonGroupContent = {
-                            val shapes = getConnectedButtonShapes(options, btnIndex)
-                            ToggleButton(
-                                checked = isSelected,
-                                onCheckedChange = { if (it) onSelected(option.value) },
-                                modifier = buttonModifier,
-                                contentPadding = PaddingValues(
-                                    horizontal = CompactPadding,
-                                    vertical = CompactPadding
-                                ),
-                                shapes = shapes
-                            ) {
-                                option.icon?.let { Icon(it, option.label, Modifier.size(IconSizeSmall)) }
-                                option.label?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-                            }
-                        },
-                        menuContent = { state ->
-                            DropdownMenuItem(
-                                text = { Text(option.label ?: "") },
-                                leadingIcon = option.icon?.let { icon ->
-                                    { Icon(icon, option.label) }
-                                },
-                                onClick = {
-                                    onSelected(option.value)
-                                    state.dismiss()
-                                }
-                            )
-                        }
-                    )
-                }
-            }
-        }
-    },
-    modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style),
-    content = {}
-    )
-}
-
-/**
- * Segmented row with vertical layout - title on top, buttons below.
- * For settings like ReplayGain with longer option labels.
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
-@Composable
-fun <T> ConnectedButtonGroupVerticalRow(
-    title: String,
-    subtitle: String? = null,
-    options: List<SegmentedOption<T>>,
-    selectedValue: T,
-    onSelected: (T) -> Unit,
-    index: Int = 0,
-    count: Int = 1,
-    modifier: Modifier = Modifier,
-    style: Style = Style
-) {
-    // Styles API owns the container: shape / surfaceContainer background / 16dp padding
-    // (previously a `Surface(onClick = {})` hack).
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .styleable(null, VoxlyStyles.verticalSettingsCard, style)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VerticalItemSpacing)) {
-        TitleSubtitleContent(title, subtitle, MaterialTheme.typography.titleMedium)
-        val animatedWeights = rememberConnectedButtonWeights(
-            options = options.map { it.value },
-            selectedValue = selectedValue
-        )
-        ButtonGroup(
-            overflowIndicator = { menuState ->
-                DefaultButtonGroupOverflowIndicator(menuState)
-            },
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = ConnectedButtonArrangement
-        ) {
-            options.forEachIndexed { btnIndex, option ->
-                val isSelected = option.value == selectedValue
-                val buttonModifier = Modifier
-                    .weight(animatedWeights[btnIndex])
-                    .defaultMinSize(
-                        minWidth = ConnectedButtonMinWidth,
-                        minHeight = ButtonHeight
-                    )
-                customItem(
-                    buttonGroupContent = {
-                        val buttonShapes = getConnectedButtonShapes(options, btnIndex)
-                        ToggleButton(
-                            checked = isSelected,
-                            onCheckedChange = { if (it) onSelected(option.value) },
-                            modifier = buttonModifier,
-                            contentPadding = PaddingValues(
-                                horizontal = ConnectedButtonHorizontalPadding,
-                                vertical = CompactPadding
-                            ),
-                            shapes = buttonShapes
-                        ) {
-                            option.icon?.let { Icon(it, option.label, Modifier.size(IconSizeSmall)); Spacer(Modifier.width(IconTextSpacing)) }
-                            Text(option.label ?: "", style = MaterialTheme.typography.labelMedium)
                         }
                     },
                     menuContent = { state ->
@@ -668,192 +466,73 @@ fun <T> ConnectedButtonGroupVerticalRow(
             }
         }
     }
-    }
 }
 
-/**
- * Segmented row with icon-only connected button group.
- * Shows only icons with tooltips for each option.
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun <T> ConnectedIconOnlyButtonGroupRow(
-    title: String,
-    subtitle: String? = null,
+private fun <T> SettingsDropdownTrailing(
     options: List<SegmentedOption<T>>,
     selectedValue: T,
-    onSelected: (T) -> Unit,
-    index: Int = 0,
-    count: Int = 1,
-    modifier: Modifier = Modifier,
-    style: Style = Style
+    onSelected: (T) -> Unit
 ) {
-    SegmentedListItem(
-        onClick = {},
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-    leadingContent = { TitleSubtitleContent(title, subtitle, MaterialTheme.typography.bodyLarge, Modifier.widthIn(max = TitleMaxWidth)) },
-    trailingContent = {
-        val animatedWeights = rememberConnectedButtonWeights(
-            options = options.map { it.value },
-            selectedValue = selectedValue,
-            selectedWeight = 1.18f
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            ButtonGroup(
-                overflowIndicator = { menuState ->
-                    DefaultButtonGroupOverflowIndicator(menuState)
-                },
-                horizontalArrangement = ConnectedButtonArrangement
-            ) {
-                options.forEachIndexed { btnIndex, option ->
-                    val isSelected = option.value == selectedValue
-                    val buttonModifier = Modifier
-                        .weight(animatedWeights[btnIndex])
-                        .defaultMinSize(
-                            minWidth = ConnectedCompactButtonMinWidth,
-                            minHeight = ButtonHeight
-                        )
-                    customItem(
-                        buttonGroupContent = {
-                            val tooltipState = rememberTooltipState()
-                            val shapes = getConnectedButtonShapes(options, btnIndex)
-                            Box {
-                                TooltipBox(
-                                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
-                                    tooltip = { PlainTooltip { Text(option.label ?: "") } },
-                                    state = tooltipState
-                                ) {
-                                    ToggleButton(
-                                        checked = isSelected,
-                                        onCheckedChange = { if (it) onSelected(option.value) },
-                                        modifier = buttonModifier,
-                                        contentPadding = PaddingValues(CompactPadding),
-                                        shapes = shapes
-                                    ) {
-                                        option.icon?.let { Icon(it, option.label, Modifier.size(IconSizeCompact)) }
-                                    }
-                                }
-                            }
-                        },
-                        menuContent = { state ->
-                            DropdownMenuItem(
-                                text = { Text(option.label ?: "") },
-                                leadingIcon = option.icon?.let { icon ->
-                                    { Icon(icon, option.label) }
-                                },
-                                onClick = {
-                                    onSelected(option.value)
-                                    state.dismiss()
-                                }
+    var expanded by remember { mutableStateOf(false) }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "settings_dropdown_arrow"
+    )
+    val selectedLabel = options.firstOrNull { it.value == selectedValue }?.label ?: ""
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it }
+    ) {
+        TextButton(
+            onClick = {},
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(selectedLabel, style = MaterialTheme.typography.labelLarge)
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                modifier = Modifier.graphicsLayer { rotationZ = arrowRotation }
+            )
+        }
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 220.dp),
+            shape = MaterialTheme.shapes.large,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label ?: "", style = MaterialTheme.typography.labelLarge) },
+                    leadingIcon = option.icon?.let { icon ->
+                        { Icon(icon, option.label) }
+                    },
+                    trailingIcon = if (option.value == selectedValue) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = stringResource(R.string.cd_selected),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                    )
-                }
+                    } else null,
+                    colors = MenuDefaults.itemColors(
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        trailingContentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    onClick = {
+                        onSelected(option.value)
+                        expanded = false
+                    }
+                )
             }
-        }
-    },
-    modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style),
-    content = {}
-    )
-}
-
-// ============ Standard List Components (non-segmented) ============
-
-/**
- * Standard list item with click action.
- * Uses ListItem with default shapes (not segmented).
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
-@Composable
-fun StandardListItem(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    style: Style = Style,
-    leadingContent: @Composable (() -> Unit)? = null,
-    trailingContent: @Composable (() -> Unit)? = null,
-    overlineContent: @Composable (() -> Unit)? = null,
-    supportingContent: @Composable (() -> Unit)? = null,
-    content: @Composable () -> Unit
-) {
-    val styleState = rememberUpdatedStyleState(null) { it.isEnabled = enabled }
-    ListItem(
-        onClick = onClick,
-        modifier = modifier.styleable(styleState, VoxlyStyles.settingsRowStyle, style),
-        enabled = enabled,
-        leadingContent = leadingContent,
-        trailingContent = trailingContent,
-        overlineContent = overlineContent,
-        supportingContent = supportingContent,
-        content = content
-    )
-}
-
-/** Standard clickable row - clickable list item without selection. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
-@Composable
-fun StandardClickableRow(
-    title: String,
-    subtitle: String? = null,
-    leadingContent: @Composable (() -> Unit)? = null,
-    trailingContent: @Composable (() -> Unit)? = null,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    style: Style = Style
-) {
-    ListItem(
-        onClick = onClick,
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-        leadingContent = leadingContent,
-        trailingContent = trailingContent,
-        modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style)
-    ) {
-        Text(text = title, style = MaterialTheme.typography.bodyLarge)
-        subtitle?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-/**
- * Standard clickable row with more (three dots) menu button.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
-@Composable
-fun StandardClickableRowWithMenu(
-    title: String,
-    subtitle: String? = null,
-    leadingContent: @Composable (() -> Unit)? = null,
-    menuContent: @Composable () -> Unit,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    style: Style = Style
-) {
-    ListItem(
-        onClick = onClick,
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-        leadingContent = leadingContent,
-        trailingContent = menuContent,
-        modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style)
-    ) {
-        Text(text = title, style = MaterialTheme.typography.bodyLarge)
-        subtitle?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

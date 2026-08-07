@@ -1,11 +1,6 @@
 package com.voxly.presentation.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -16,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.voxly.presentation.theme.ExpressiveAnimations
 import com.voxly.presentation.theme.LocalReducedMotion
 
 /**
@@ -59,10 +55,8 @@ fun AnimatedBottomBarContainer(
     AnimatedVisibility(
         visible = isVisible,
         modifier = modifier.fillMaxWidth(),
-        enter = fadeIn(animationSpec = tween(durationMillis = 120)) +
-            expandVertically(animationSpec = tween(durationMillis = 120)),
-        exit = fadeOut(animationSpec = tween(durationMillis = 120)) +
-            shrinkVertically(animationSpec = tween(durationMillis = 120))
+        enter = ExpressiveAnimations.bottomBarEnter,
+        exit = ExpressiveAnimations.bottomBarExit
     ) {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
             content()

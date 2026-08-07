@@ -32,6 +32,7 @@ import com.voxly.presentation.navigation.AlbumDetail
 import com.voxly.presentation.navigation.ArtistDetail
 import com.voxly.presentation.navigation.MetadataEditor
 import com.voxly.presentation.screens.album.AlbumDetailScreen
+import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.screens.metadata.AdaptiveMetadataEditorContainer
 import com.voxly.presentation.viewmodel.AlbumDetailViewModel
 import com.voxly.presentation.viewmodel.ArtistDetailViewModel
@@ -135,7 +136,7 @@ fun ArtistAdaptiveScreen(
             )
         },
         detailPane = {
-            AnimatedPane {
+            AnimatedPane(boundsAnimationSpec = rememberPaneBoundsAnimationSpec()) {
                 val currentDestination = navigator.currentDestination?.contentKey
                 
                 when {

@@ -59,7 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voxly.R
 import com.voxly.domain.model.WhitelistDirectory
 import com.voxly.domain.usecase.RebuildDatabaseState
-import com.voxly.presentation.components.SegmentedSwitchRow
+import com.voxly.presentation.components.SettingsRow
 import com.voxly.presentation.components.SettingsSection
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
@@ -251,7 +251,7 @@ fun ScanDirectorySettingsScreen(
             item {
                 Column {
                     SettingsSection(title = stringResource(R.string.scan_directory_section_whitelist)) {
-                        SegmentedSwitchRow(
+                        SettingsRow(
                             title = stringResource(R.string.settings_whitelist_mode),
                             subtitle = stringResource(R.string.settings_whitelist_mode_subtitle),
                             checked = whitelistEnabled,
@@ -288,7 +288,7 @@ fun ScanDirectorySettingsScreen(
             item {
                 Column {
                     SettingsSection(title = stringResource(R.string.scan_directory_section_blacklist)) {
-                        SegmentedSwitchRow(
+                        SettingsRow(
                             title = stringResource(R.string.settings_blacklist_mode),
                             subtitle = stringResource(R.string.settings_blacklist_mode_subtitle),
                             checked = blacklistEnabled,

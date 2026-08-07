@@ -65,6 +65,7 @@ import com.voxly.domain.model.RootTab
 import com.voxly.presentation.components.LocalBottomBarVisibilityController
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyTopAppBar
+import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.components.chainNestedScrollConnections
 import com.voxly.presentation.components.InlineLibrarySearchOverlay
 import com.voxly.presentation.components.SortMenuButton
@@ -302,9 +303,9 @@ fun FileBrowserAdaptiveScreen(
         ListDetailPaneScaffold(
             directive = navigator.scaffoldDirective,
             value = navigator.scaffoldValue,
-            listPane = { AnimatedPane { listPaneContent() } },
+            listPane = { AnimatedPane(boundsAnimationSpec = rememberPaneBoundsAnimationSpec()) { listPaneContent() } },
             detailPane = {
-                AnimatedPane {
+                AnimatedPane(boundsAnimationSpec = rememberPaneBoundsAnimationSpec()) {
                     FileBrowserDetailPane(
                         currentFile = navigator.currentDestination?.contentKey,
                         fileSwitchCounter = fileSwitchCounter,

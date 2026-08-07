@@ -23,10 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
-import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
-import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.SupportingPaneSceneStrategy
-import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberSupportingPaneSceneStrategy
 import androidx.compose.material3.ModalWideNavigationRail
 import androidx.compose.material3.WideNavigationRailItem
@@ -102,8 +99,10 @@ import com.voxly.presentation.screens.metadata.OnlineCoverSearchScreen
 import com.voxly.presentation.screens.metadata.OnlineLyricsSearchScreen
 import com.voxly.presentation.screens.metadata.OnlineMetadataScreen
 import com.voxly.presentation.theme.ExpressiveAnimations
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import com.voxly.presentation.theme.PageTransitionType
+import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.ui.unit.IntRect
 import com.voxly.presentation.viewmodel.AlbumDetailViewModel
 import com.voxly.presentation.viewmodel.AlbumViewModel
 import com.voxly.presentation.viewmodel.ArtistDetailViewModel
@@ -124,66 +123,19 @@ import com.voxly.presentation.viewmodel.SettingsViewModel
 import timber.log.Timber
 
 /**
- * Main navigation host for the MP3 Tag Editor app using official Navigation3 APIs.
+ * Builds the NavDisplay transition metadata for a [PageTransitionType]. Every route is
+ * classified by its navigation semantics (see the entry<…> calls below); the predictive-back
+ * transform is route-aware — directionless types scale+fade, lateral types mirror the back
+ * swipe edge (see [ExpressiveAnimations.pageTransitions]).
  */
 @Composable
-private fun containerTransformMetadata(): Map<String, Any> {
-    val enter = ExpressiveAnimations.containerTransformSharedElementEnter()
-    val exit = ExpressiveAnimations.containerTransformSharedElementExit()
-    val popEnter = ExpressiveAnimations.containerTransformSharedElementPopEnter()
-    val popExit = ExpressiveAnimations.containerTransformSharedElementPopExit()
-    val predictiveBackEnter = ExpressiveAnimations.containerTransformPredictiveBackEnter()
-    val predictiveBackExit = ExpressiveAnimations.containerTransformPredictiveBackExit()
+private fun pageTransitionMetadata(type: PageTransitionType): Map<String, Any> {
+    val transitions = ExpressiveAnimations.pageTransitions(type)
     return metadata {
-        put(NavDisplay.TransitionKey) { enter togetherWith exit }
-        put(NavDisplay.PopTransitionKey) { popEnter togetherWith popExit }
-        put(NavDisplay.PredictivePopTransitionKey) { predictiveBackEnter togetherWith predictiveBackExit }
+        put(NavDisplay.TransitionKey) { transitions.enter togetherWith transitions.exit }
+        put(NavDisplay.PopTransitionKey) { transitions.popEnter togetherWith transitions.popExit }
+        put(NavDisplay.PredictivePopTransitionKey) { swipeEdge -> transitions.predictive(swipeEdge) }
     }
-}
-
-@Composable
-private fun sharedAxisXMetadata(): Map<String, Any> {
-    val enter = ExpressiveAnimations.sharedAxisXEnter()
-    val exit = ExpressiveAnimations.sharedAxisXExit()
-    val popEnter = ExpressiveAnimations.sharedAxisXPopEnter()
-    val popExit = ExpressiveAnimations.sharedAxisXPopExit()
-    val predictiveBackEnter = ExpressiveAnimations.containerTransformPredictiveBackEnter()
-    val predictiveBackExit = ExpressiveAnimations.containerTransformPredictiveBackExit()
-    return metadata {
-        put(NavDisplay.TransitionKey) { enter togetherWith exit }
-        put(NavDisplay.PopTransitionKey) { popEnter togetherWith popExit }
-        put(NavDisplay.PredictivePopTransitionKey) { predictiveBackEnter togetherWith predictiveBackExit }
-    }
-}
-
-/**
- * Transition for top-level tab switches (Files / Albums / Artists / Settings): a non-directional
- * fade + scale, since tabs have no horizontal navigation semantics. Replaces NavDisplay's default
- * 700ms tween fade so tab switches use the same spring language as every other page transition.
- */
-@Composable
-private fun fadePageMetadata(): Map<String, Any> {
-    val enter = ExpressiveAnimations.fadePageEnter()
-    val exit = ExpressiveAnimations.fadePageExit()
-    val predictiveBackEnter = ExpressiveAnimations.containerTransformPredictiveBackEnter()
-    val predictiveBackExit = ExpressiveAnimations.containerTransformPredictiveBackExit()
-    return metadata {
-        put(NavDisplay.TransitionKey) { enter togetherWith exit }
-        put(NavDisplay.PopTransitionKey) { enter togetherWith exit }
-        put(NavDisplay.PredictivePopTransitionKey) { predictiveBackEnter togetherWith predictiveBackExit }
-    }
-}
-
-
-@OptIn(ExperimentalMaterial3AdaptiveApi::class)
-@Composable
-private fun <T : Any> rememberListDetailSceneStrategy(): androidx.navigation3.scene.SceneStrategy<T> {
-    val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-    val directive = remember(windowAdaptiveInfo) {
-        calculatePaneScaffoldDirective(windowAdaptiveInfo)
-            .copy(horizontalPartitionSpacerSize = 0.dp)
-    }
-    return rememberListDetailSceneStrategy<T>(directive = directive)
 }
 
 /**
@@ -557,6 +509,9 @@ private fun MP3TagNavDisplay(
     val context = LocalContext.current
     val coverUriProvider = remember(context) { CoverUriProvider(context.applicationContext) }
     val navScope = rememberCoroutineScope()
+    // Theme-linked bounds spec for the adaptive supporting-pane scene (Online* screens), so
+    // the pane motion follows the MotionScheme (and collapses under reduced motion).
+    val paneBoundsSpec = rememberPaneBoundsAnimationSpec()
     val navigateToMetadataEditor: (String, String?) -> Unit = remember(
         topLevelBackStack, coverUriProvider, navScope
     ) {
@@ -578,7 +533,7 @@ private fun MP3TagNavDisplay(
         ),
         onBack = { topLevelBackStack.removeLast() },
         entryProvider = entryProvider<NavKey> {
-            entry<FileBrowser>(metadata = fadePageMetadata()) {
+            entry<FileBrowser>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 FileBrowserAdaptiveScreen(
                     viewModel = libraryViewModel,
@@ -599,7 +554,7 @@ private fun MP3TagNavDisplay(
                 )
             }
 
-            entry<Albums>(metadata = fadePageMetadata()) {
+            entry<Albums>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 AlbumAdaptiveScreen(
                     onNavigateToAlbumDetail = { albumGroup ->
@@ -625,7 +580,7 @@ private fun MP3TagNavDisplay(
             }
 
             @OptIn(ExperimentalMaterial3Api::class)
-            entry<Artists>(metadata = fadePageMetadata()) {
+            entry<Artists>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 val artistViewModel: ArtistViewModel = hiltViewModel()
                 var showSearchSheet by remember { mutableStateOf(false) }
@@ -661,13 +616,13 @@ private fun MP3TagNavDisplay(
                 )
             }
 
-            entry<Settings>(metadata = fadePageMetadata()) {
+            entry<Settings>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
                 SettingsEntry(topLevelBackStack)
             }
 
             entry<DirectoryContent>(
                 clazzContentKey = { key -> "DirectoryContent_${key.directoryUri}" },
-                metadata = sharedAxisXMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 DirectoryContentAdaptiveScreen(
@@ -708,7 +663,7 @@ private fun MP3TagNavDisplay(
 
             entry<MetadataEditor>(
                 clazzContentKey = { key -> "MetadataEditor_${key.filePath}" },
-                metadata = containerTransformMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.ContainerTransform)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 MetadataEditorEntry(
@@ -725,49 +680,49 @@ private fun MP3TagNavDisplay(
 
             entry<ReplayGainScanner>(
                 clazzContentKey = { key -> "ReplayGainScanner_${key.filePaths.hashCode()}" },
-                metadata = sharedAxisXMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
             ) { key ->
                 ReplayGainScannerEntry(key, topLevelBackStack, coverUriProvider, navScope)
             }
 
             entry<OnlineMetadata>(
                 clazzContentKey = { key -> "OnlineMetadata_${key.filePath}" },
-                metadata = { key -> supportingPaneExtraMetadata(key.filePath) }
+                metadata = { key -> supportingPaneExtraMetadata(key.filePath, paneBoundsSpec) }
             ) { key ->
                 OnlineMetadataEntry(key, topLevelBackStack)
             }
 
             entry<OnlineLyricsSearch>(
                 clazzContentKey = { key -> "OnlineLyricsSearch_${key.filePath}" },
-                metadata = { key -> supportingPaneExtraMetadata(key.filePath) }
+                metadata = { key -> supportingPaneExtraMetadata(key.filePath, paneBoundsSpec) }
             ) { key ->
                 OnlineLyricsSearchEntry(key, topLevelBackStack, onPendingLyricsSet = onPendingLyricsSet)
             }
 
             entry<OnlineCoverSearch>(
                 clazzContentKey = { key -> "OnlineCoverSearch_${key.filePath}" },
-                metadata = { key -> supportingPaneExtraMetadata(key.filePath) }
+                metadata = { key -> supportingPaneExtraMetadata(key.filePath, paneBoundsSpec) }
             ) { key ->
                 OnlineCoverSearchEntry(key, topLevelBackStack, onPendingCoverArtSet = onPendingCoverArtSet)
             }
 
             entry<LyricsSelector>(
                 clazzContentKey = { key -> "LyricsSelector_${key.filePath}" },
-                metadata = sharedAxisXMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
             ) { key ->
                 LyricsSelectorEntry(key, topLevelBackStack)
             }
 
             entry<LyricsPoster>(
                 clazzContentKey = { key -> "LyricsPoster_${key.filePath}" },
-                metadata = sharedAxisXMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
             ) { key ->
                 LyricsPosterEntry(key, topLevelBackStack)
             }
 
             entry<AlbumDetail>(
                 clazzContentKey = { key -> "AlbumDetail_${key.albumName}_${key.albumArtist}" },
-                metadata = containerTransformMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.EmphasizedContainer)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 AlbumDetailEntry(
@@ -782,7 +737,7 @@ private fun MP3TagNavDisplay(
 
             entry<ArtistDetail>(
                 clazzContentKey = { key -> "ArtistDetail_${key.artistName}" },
-                metadata = containerTransformMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.EmphasizedContainer)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 ArtistDetailEntry(
@@ -796,7 +751,7 @@ private fun MP3TagNavDisplay(
             }
 
             entry<ScanDirectorySettings>(
-                metadata = sharedAxisXMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
             ) {
                 com.voxly.presentation.screens.ScanDirectorySettingsScreen(
                     onNavigateBack = { topLevelBackStack.removeLast() }
@@ -804,14 +759,16 @@ private fun MP3TagNavDisplay(
             }
 
             entry<SourceSettings>(
-                metadata = sharedAxisXMetadata()
+                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
             ) {
                 SourceSettingsScreen(
                     onNavigateBack = { topLevelBackStack.removeLast() }
                 )
             }
 
-            entry<LogViewer> {
+            entry<LogViewer>(
+                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
+            ) {
                 LogViewerScreen(
                     onBack = { topLevelBackStack.removeLast() }
                 )
@@ -1105,6 +1062,14 @@ private fun ArtistDetailEntry(
 private fun isMainScreenKey(key: Any?): Boolean =
     key != Settings && key in BottomNavItem.entries.map { it.key }
 
+// Uses SupportingPaneSceneStrategy.extraPane — NOT ListDetailSceneStrategy.extraPane, which
+// writes a different metadata key the supporting-pane strategy never reads (so the Online*
+// entries silently never grouped into a pane scene). The pane bounds spec is the theme's
+// default spatial spring, so pane motion follows the MotionScheme.
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
-private fun supportingPaneExtraMetadata(sceneKey: Any): Map<String, Any> =
-    ListDetailSceneStrategy.extraPane(sceneKey)
+private fun supportingPaneExtraMetadata(
+    sceneKey: Any,
+    paneBoundsSpec: FiniteAnimationSpec<IntRect>,
+): Map<String, Any> =
+    SupportingPaneSceneStrategy.extraPane(sceneKey) +
+        SupportingPaneSceneStrategy.paneAnimation(boundsAnimationSpec = paneBoundsSpec)

@@ -69,6 +69,7 @@ import com.voxly.presentation.components.InlineLibrarySearchOverlay
 import com.voxly.presentation.components.SortMenuButton
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyTopAppBar
+import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.adaptive.EmptyDetailPane
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
@@ -287,7 +288,7 @@ fun DirectoryContentAdaptiveScreen(
             }
         },
         detailPane = {
-            AnimatedPane {
+            AnimatedPane(boundsAnimationSpec = rememberPaneBoundsAnimationSpec()) {
                 DirectoryDetailPane(
                     currentFile = navigator.currentDestination?.contentKey,
                     fileSwitchCounter = fileSwitchCounter,

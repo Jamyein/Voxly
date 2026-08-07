@@ -51,7 +51,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AllInclusive
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Looks3
@@ -63,7 +62,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
@@ -81,16 +79,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voxly.BuildConfig
 import com.voxly.R
 import com.voxly.core.util.LogManager
-import com.voxly.presentation.components.ConnectedButtonGroupRow
-import com.voxly.presentation.components.ConnectedButtonGroupRowCompact
-import com.voxly.presentation.components.ConnectedIconOnlyButtonGroupRow
-import com.voxly.presentation.components.SegmentedClickableRow
-import com.voxly.presentation.components.SegmentedInfoRow
 import com.voxly.presentation.components.SegmentedOption
-import com.voxly.presentation.components.SegmentedSwitchRow
+import com.voxly.presentation.components.SettingsRow
 import com.voxly.presentation.components.SettingsSection
-import com.voxly.presentation.components.SortDropdownMenu
-import com.voxly.presentation.components.SortMenuItem
 import com.voxly.presentation.components.ThemeModeSelector
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
@@ -190,73 +181,6 @@ internal fun <T> ConnectedIconButtonGroup(
             )
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PerSourceSearchLimitRow(
-    title: String,
-    currentLimit: Int,
-    searchLimitOptions: List<SearchLimitOption>,
-    onLimitChange: (Int) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val currentOption = searchLimitOptions.firstOrNull { it.limitValue == currentLimit }
-        ?: searchLimitOptions.firstOrNull { it.limitValue == 0 }
-        ?: searchLimitOptions[0]
-    val displayLabel = if (currentLimit <= 0) {
-        stringResource(R.string.settings_online_search_limit_per_source_subtitle)
-    } else {
-        currentOption.displayLabel()
-    }
-
-    ListItem(
-        content = { Text(text = title) },
-        supportingContent = {
-            Text(
-                text = displayLabel,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
-        trailingContent = {
-            ExposedDropdownMenuBox(
-                expanded = expanded,
-                onExpandedChange = { expanded = it }
-            ) {
-                OutlinedTextField(
-                    value = if (currentLimit <= 0) stringResource(R.string.settings_online_search_limit_unlimited) else currentLimit.toString(),
-                    onValueChange = {},
-                    readOnly = true,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    trailingIcon = {
-                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
-                    },
-                    modifier = Modifier
-                        .width(120.dp)
-                        .menuAnchor(type = ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                )
-
-                ExposedDropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                    content = {
-                        searchLimitOptions.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.displayLabel()) },
-                                onClick = {
-                                    onLimitChange(option.limitValue)
-                                    expanded = false
-                                }
-                            )
-                        }
-                    }
-                )
-            }
-        },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-    )
 }
 
 @Composable
@@ -404,14 +328,12 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var languageExpanded by remember { mutableStateOf(false) }
     val effectiveLanguageTag = uiState.savedLanguageTag ?: resolveCurrentLanguageTag()
 
     var showSearchLimitsDialog by remember { mutableStateOf(false) }
     var showSeparatorDialog by remember { mutableStateOf(false) }
     var separatorInput by remember { mutableStateOf("") }
     var dialogSeparatorTags by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var loudnessExpanded by remember { mutableStateOf(false) }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -452,16 +374,11 @@ fun SettingsScreen(
                 metadataEditorDynamicAlbumColor = uiState.metadataEditorDynamicAlbumColor,
                 floatingBottomNavEnabled = uiState.floatingBottomNavEnabled,
                 savedLanguageTag = effectiveLanguageTag,
-                languageExpanded = languageExpanded,
-                onLanguageExpandedChange = { languageExpanded = it },
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetDynamicColors = viewModel::setDynamicColors,
                 onSetMetadataEditorDynamicAlbumColor = viewModel::setMetadataEditorDynamicAlbumColor,
                 onSetFloatingBottomNavEnabled = viewModel::setFloatingBottomNavEnabled,
-                onSetLanguage = { tag ->
-                    viewModel.setLanguage(tag)
-                    languageExpanded = false
-                },
+                onSetLanguage = viewModel::setLanguage,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -472,8 +389,6 @@ fun SettingsScreen(
                 minDurationFilterEnabled = uiState.minDurationFilterEnabled,
                 scanMode = uiState.scanMode,
                 replayGainTargetLoudness = uiState.replayGainTargetLoudness,
-                loudnessExpanded = loudnessExpanded,
-                onLoudnessExpandedChange = { loudnessExpanded = it },
                 onNavigateToScanDirectorySettings = onNavigateToScanDirectorySettings,
                 onShowSeparatorDialog = { tags ->
                     dialogSeparatorTags = tags
@@ -559,8 +474,6 @@ private fun AppearanceSettingsSection(
     metadataEditorDynamicAlbumColor: Boolean,
     floatingBottomNavEnabled: Boolean,
     savedLanguageTag: String?,
-    languageExpanded: Boolean,
-    onLanguageExpandedChange: (Boolean) -> Unit,
     onSetThemeMode: (String) -> Unit,
     onSetDynamicColors: (Boolean) -> Unit,
     onSetMetadataEditorDynamicAlbumColor: (Boolean) -> Unit,
@@ -587,7 +500,7 @@ private fun AppearanceSettingsSection(
             onSelected = onSetThemeMode
         )
 
-        SegmentedSwitchRow(
+        SettingsRow(
             title = stringResource(R.string.settings_dynamic_color),
             subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
             checked = dynamicColors,
@@ -596,7 +509,7 @@ private fun AppearanceSettingsSection(
             count = 4
         )
 
-        SegmentedSwitchRow(
+        SettingsRow(
             title = stringResource(R.string.settings_metadata_editor_dynamic_album_color),
             subtitle = stringResource(R.string.settings_metadata_editor_dynamic_album_color_subtitle),
             checked = metadataEditorDynamicAlbumColor,
@@ -605,7 +518,7 @@ private fun AppearanceSettingsSection(
             count = 4
         )
 
-        SegmentedSwitchRow(
+        SettingsRow(
             title = stringResource(R.string.settings_floating_bottom_nav),
             subtitle = stringResource(R.string.settings_floating_bottom_nav_subtitle),
             checked = floatingBottomNavEnabled,
@@ -614,53 +527,20 @@ private fun AppearanceSettingsSection(
             count = 4
         )
 
-        SegmentedClickableRow(
+        SettingsRow(
             title = stringResource(R.string.settings_language),
             subtitle = stringResource(currentLanguageOption.labelResId),
-            trailingContent = {
-                val arrowRotation by animateFloatAsState(
-                    targetValue = if (languageExpanded) 180f else 0f,
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                    label = "language_dropdown_arrow"
+            options = languageOptions.map { option ->
+                SegmentedOption(
+                    value = option.languageTag,
+                    label = stringResource(option.labelResId)
                 )
-                SortDropdownMenu(
-                    expanded = languageExpanded,
-                    onExpandedChange = onLanguageExpandedChange,
-                    anchor = {
-                        TextButton(
-                            onClick = {},
-                            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = stringResource(currentLanguageOption.labelResId),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.graphicsLayer { rotationZ = arrowRotation }
-                            )
-                        }
-                    }
-                ) {
-                    languageOptions.forEach { option ->
-                        SortMenuItem(
-                            option = option,
-                            labelResId = option.labelResId,
-                            currentSortOption = currentLanguageOption,
-                            onSortOptionChange = { selected ->
-                                onSetLanguage(selected.languageTag)
-                            },
-                            onDismiss = { onLanguageExpandedChange(false) }
-                        )
-                    }
-                }
             },
-            onClick = { },
+            selectedValue = currentLanguageOption.languageTag,
+            onSelected = onSetLanguage,
+            asDropdown = true,
             index = 3,
-            count = 4,
-            modifier = Modifier.fillMaxWidth()
+            count = 4
         )
     }
 }
@@ -672,8 +552,6 @@ private fun ScanningSettingsSection(
     minDurationFilterEnabled: Boolean,
     scanMode: String,
     replayGainTargetLoudness: Float,
-    loudnessExpanded: Boolean,
-    onLoudnessExpandedChange: (Boolean) -> Unit,
     onNavigateToScanDirectorySettings: () -> Unit,
     onShowSeparatorDialog: (Set<String>) -> Unit,
     onSetMinDurationFilter: (Boolean) -> Unit,
@@ -701,7 +579,7 @@ private fun ScanningSettingsSection(
     }
 
     SettingsSection(title = stringResource(R.string.settings_section_scanning), modifier = modifier) {
-        SegmentedClickableRow(
+        SettingsRow(
             title = stringResource(R.string.settings_scan_directory_settings),
             subtitle = stringResource(R.string.settings_scan_directory_settings_subtitle),
             onClick = onNavigateToScanDirectorySettings,
@@ -709,7 +587,7 @@ private fun ScanningSettingsSection(
             count = 6
         )
 
-        SegmentedClickableRow(
+        SettingsRow(
             title = stringResource(R.string.artist_separators),
             subtitle = currentSeparators.joinToString(" "),
             onClick = { onShowSeparatorDialog(currentSeparators) },
@@ -717,7 +595,7 @@ private fun ScanningSettingsSection(
             count = 6
         )
 
-        SegmentedSwitchRow(
+        SettingsRow(
             title = stringResource(R.string.settings_min_duration_filter),
             subtitle = stringResource(R.string.settings_min_duration_filter_subtitle),
             checked = minDurationFilterEnabled,
@@ -726,7 +604,7 @@ private fun ScanningSettingsSection(
             count = 6
         )
 
-        ConnectedIconOnlyButtonGroupRow(
+        SettingsRow(
             title = stringResource(R.string.settings_scan_mode),
             options = scanModeOptions.map { option ->
                 SegmentedOption(
@@ -741,55 +619,23 @@ private fun ScanningSettingsSection(
             },
             selectedValue = scanMode,
             onSelected = onSetScanMode,
+            iconOnly = true,
             index = 4,
             count = 6
         )
 
-        SegmentedClickableRow(
+        SettingsRow(
             title = stringResource(R.string.replay_gain_target_loudness),
             subtitle = stringResource(R.string.replay_gain_default_loudness),
-            trailingContent = {
-                val arrowRotation by animateFloatAsState(
-                    targetValue = if (loudnessExpanded) 180f else 0f,
-                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                    label = "loudness_dropdown_arrow"
+            options = loudnessOptions.map { option ->
+                SegmentedOption(
+                    value = option.loudnessValue,
+                    label = stringResource(option.labelResId)
                 )
-                SortDropdownMenu(
-                    expanded = loudnessExpanded,
-                    onExpandedChange = onLoudnessExpandedChange,
-                    anchor = {
-                        TextButton(
-                            onClick = {},
-                            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = stringResource(currentLoudnessOption.labelResId),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.graphicsLayer { rotationZ = arrowRotation }
-                            )
-                        }
-                    }
-                ) {
-                    loudnessOptions.forEach { option ->
-                        SortMenuItem(
-                            option = option,
-                            labelResId = option.labelResId,
-                            currentSortOption = currentLoudnessOption,
-                            onSortOptionChange = { selected ->
-                                onSetReplayGainTargetLoudness(selected.loudnessValue)
-                                onLoudnessExpandedChange(false)
-                            },
-                            onDismiss = { onLoudnessExpandedChange(false) }
-                        )
-                    }
-                }
             },
-            onClick = { },
+            selectedValue = currentLoudnessOption.loudnessValue,
+            onSelected = onSetReplayGainTargetLoudness,
+            asDropdown = true,
             index = 5,
             count = 6
         )
@@ -824,14 +670,14 @@ private fun OnlineSettingsSection(
     }
 
     SettingsSection(title = stringResource(R.string.settings_section_online_metadata), modifier = modifier) {
-        SegmentedClickableRow(
+        SettingsRow(
             title = stringResource(R.string.settings_source_panel_title),
             subtitle = stringResource(R.string.settings_source_entry_subtitle),
             onClick = onNavigateToSourceSettings,
             index = 0,
             count = 3
         )
-        SegmentedSwitchRow(
+        SettingsRow(
             title = stringResource(R.string.settings_lyrics_timestamp_format),
             subtitle = stringResource(R.string.settings_lyrics_timestamp_format_subtitle),
             checked = lyricsTimestampFormatEnabled,
@@ -839,7 +685,7 @@ private fun OnlineSettingsSection(
             index = 1,
             count = 3
         )
-        ConnectedButtonGroupRow(
+        SettingsRow(
             title = stringResource(R.string.settings_online_search_limit),
             options = searchLimitSegmentedOptions,
             selectedValue = onlineSearchLimit,
@@ -858,7 +704,7 @@ private fun LoggingSettingsSection(
     modifier: Modifier = Modifier
 ) {
     SettingsSection(title = stringResource(R.string.settings_section_logging), modifier = modifier) {
-        SegmentedSwitchRow(
+        SettingsRow(
             title = stringResource(R.string.settings_logging_enabled),
             subtitle = stringResource(R.string.settings_logging_enabled_subtitle),
             checked = loggingEnabled,
@@ -866,13 +712,13 @@ private fun LoggingSettingsSection(
             index = 0,
             count = 3
         )
-        SegmentedInfoRow(
+        SettingsRow(
             title = stringResource(R.string.settings_logging_size),
-            value = LogManager.formatLogSize(LogManager.getLogDirectorySize()),
+            infoValue = LogManager.formatLogSize(LogManager.getLogDirectorySize()),
             index = 1,
             count = 3
         )
-        SegmentedClickableRow(
+        SettingsRow(
             title = stringResource(R.string.settings_logging_view),
             subtitle = stringResource(R.string.settings_logging_view_subtitle),
             onClick = onNavigateToLogViewer,
@@ -887,15 +733,15 @@ private fun AboutSettingsSection(
     modifier: Modifier = Modifier
 ) {
     SettingsSection(title = stringResource(R.string.settings_section_about), modifier = modifier) {
-        SegmentedInfoRow(
+        SettingsRow(
             title = stringResource(R.string.settings_version_label),
-            value = BuildConfig.VERSION_NAME,
+            infoValue = BuildConfig.VERSION_NAME,
             index = 0,
             count = 2
         )
-        SegmentedInfoRow(
+        SettingsRow(
             title = stringResource(R.string.settings_developer_label),
-            value = stringResource(R.string.settings_developer_value),
+            infoValue = stringResource(R.string.settings_developer_value),
             index = 1,
             count = 2
         )

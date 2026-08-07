@@ -33,6 +33,7 @@ import com.voxly.presentation.components.openMetadataFor
 import com.voxly.presentation.navigation.AlbumDetail
 import com.voxly.presentation.navigation.MetadataEditor
 import com.voxly.presentation.screens.metadata.AdaptiveMetadataEditorContainer
+import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.viewmodel.AlbumDetailViewModel
 import com.voxly.presentation.viewmodel.AlbumViewModel
 import com.voxly.presentation.viewmodel.MetadataEditorViewModel
@@ -145,7 +146,7 @@ fun AlbumAdaptiveScreen(
                 )
             },
             detailPane = {
-            AnimatedPane {
+            AnimatedPane(boundsAnimationSpec = rememberPaneBoundsAnimationSpec()) {
                 if (selectedFileForEditing != null) {
                     val selectedFile = selectedFileForEditing!!
                     key(selectedFile, fileSwitchCounter) {

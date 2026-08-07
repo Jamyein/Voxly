@@ -2,11 +2,7 @@ package com.voxly.presentation.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.tween
+import com.voxly.presentation.theme.ExpressiveAnimations
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,8 +139,8 @@ fun InlineLibrarySearchOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(initialOffsetY = { -it }, animationSpec = tween(220)) + fadeIn(tween(220)),
-        exit = slideOutVertically(targetOffsetY = { -it }, animationSpec = tween(180)) + fadeOut(tween(180)),
+        enter = ExpressiveAnimations.searchOverlayEnter(),
+        exit = ExpressiveAnimations.searchOverlayExit(),
         modifier = modifier
     ) {
         Surface(

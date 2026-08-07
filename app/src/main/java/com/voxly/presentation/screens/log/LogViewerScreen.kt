@@ -8,12 +8,8 @@ import android.widget.Toast
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.SeekableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import com.voxly.presentation.theme.ExpressiveAnimations
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -188,15 +184,20 @@ fun LogViewerScreen(
                 .padding(top = innerPadding.calculateTopPadding())
                 .imePadding()
         ) {
+            // Pre-build the list⇄detail transforms in the composable body: AnimatedContent's
+            // transitionSpec lambda is NOT @Composable, so the scheme-derived getters must be
+            // hoisted here.
+            val logDetailEnter = ExpressiveAnimations.logDetailEnter()
+            val logDetailExit = ExpressiveAnimations.logDetailExit()
+            val logListEnter = ExpressiveAnimations.logListEnter()
+            val logListExit = ExpressiveAnimations.logListExit()
             AnimatedContent(
                 targetState = uiState.selectedLogFile != null,
                 transitionSpec = {
                     if (targetState) {
-                        (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 6 }) togetherWith
-                            (fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { -it / 6 })
+                        logDetailEnter togetherWith logDetailExit
                     } else {
-                        (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 6 }) togetherWith
-                            (fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it / 6 })
+                        logListEnter togetherWith logListExit
                     }
                 },
                 label = "logViewerContent"
