@@ -252,3 +252,15 @@
 ## 54. M3 的 `ExposedDropdownMenu` 是 `ExposedDropdownMenuBoxScope` 的**成员**，不是顶层符号——`import androidx.compose.material3.ExposedDropdownMenu` 报 Unresolved reference
 - 统一下拉控件里调 `ExposedDropdownMenu(...)` 前想当然加了 import，编译报 `Unresolved reference 'ExposedDropdownMenu'`（错误列号落在 import 行）。同文件里 `SortDropdownMenu.kt` 一直无此 import 就能调用——因为它总是在 `ExposedDropdownMenuBox { }` 的内容 lambda（BoxScope 接收者）里调用，解析到 scope 成员。这是 lesson #39（scope 扩展遮蔽顶层函数）的反面：**scope 成员不能 import**。
 - Rule: 调 M3 的 ExposedDropdownMenuBox 系 API（`ExposedDropdownMenu`、`menuAnchor`、`TrailingIcon` 等）前先查它是否是 `ExposedDropdownMenuBoxScope` 成员——是则**不要加 import**，只能在 box 的 content lambda 内调用；加 import 前若编译器报"符号只在接收者里可用"，先删 import 再放回 scope 内。grep 同仓库已有用法（如 SortDropdownMenu.kt）可快速确认。
+
+## 52. 全屏覆盖层要拦截"下层内容"时，必须在覆盖层根部用 MAIN pass 消费；"包住要禁用内容"时才用 Initial pass
+- `InlineLibrarySearchOverlay`（4 个库屏幕共用）根是普通 `Surface(fillMaxSize)`——Surface 不是 hit-test 目标，覆盖层空区域（结果列表下方、搜索栏周围）的点击/滑动会**穿透到下层库列表**（在搜索打开时滚动背后的列表）。修复：在覆盖层根部 `pointerInput` 里 `awaitPointerEvent(PointerEventPass.Main)` 消费。为什么是 Main 而不是 Initial：compose 的 pointer 分发按 hit path（最上层优先）逐子树处理，节点的 Initial 先于其子树的 Main——覆盖层根是搜索 UI（TextField/结果项）的**父节点**，若在根的 Initial 消费会先于子节点的 Main，把搜索输入/结果点击全部吞掉；在根的 **Main** 消费则子节点子树已处理完（搜索 UI 正常交互），只剩覆盖层之下的库列表看到 consumed。
+- 对照：`transitionInputBlocker`（NavHost）包住的是**要禁用的**退出页内容（Box(blocker){ 退出内容 }，blocker 是父节点），必须用 Initial 消费——Main 消费会晚于退出内容自己的 Main（其可点击节点已处理完，穿透进退出页）。Rule: 拦截层是"叠在自己交互内容之上、要挡住下面别的东西"→ Main 消费；拦截层是"包住要禁用的内容"→ Initial 消费。两者相反，混用会要么吞掉上层交互、要么放行下层。
+
+## 53. edit 工具 oldText 结尾多一个换行：会把下一行拼进上一行
+- 给 InlineLibrarySearchOverlay 加 import 时，oldText 以 `...ExpressiveAnimations\n`（含结尾换行）结尾而 newText 没有该换行——匹配命中后删掉了 import 与下一行之间的换行，`import ...ExpressiveAnimations` 与 `import androidx.compose.foundation.layout.Arrangement` 被拼成一行 `import ...ExpressiveAnimationsimport ...Arrangement`，编译报 "Unresolved reference 'ExpressiveAnimationsimport'"。这是 lesson #38/#41 的又一个变体：edit 是精确文本替换，oldText 里被匹配到但 newText 未复现的**任何字符（含换行）都会被删掉**。Rule: oldText 结尾不要带与上下文无关的尾部换行；若必须含换行，newText 必须原样保留它。改完 import 区后先 Read 复核再编译。
+
+## 49. 可空选项值的下拉（如语言"跟随系统"=tag null）：`selectionMode` 的 `selectedValue != null` 守卫会让下拉整个消失
+- `SettingsRowImpl` 的 `selectionMode = options.isNotEmpty() && selectedValue != null && onSelected != null` 假设"有选择才有下拉"。语言行把"跟随系统"建模为 `languageTag = null`（`SegmentedOption(value: String?)`），选中它后 `selectedValue = null` → selectionMode=false → 落入普通文本行，**下拉箭头和菜单不渲染**：用户选完"跟随系统"就再也打不开下拉（全新安装默认跟随系统时甚至从一开始就没有下拉，语言功能完全不可用）。
+- 修复：(1) `selectionMode` 改为 `options.isNotEmpty() && onSelected != null && (asDropdown || selectedValue != null)` —— 只有按钮组（非下拉）要求真实选择；下拉模式允许 null 选中值（"跟随系统"合法）。按钮组分支补 `&& selectedValue != null` 显式守卫以满足智能转换。(2) `SettingsDropdownTrailing` 的 `selectedValue` 参数改为 `T?` —— 对 T=String? 的实例化，`selectedValue: T` 本就折叠为可空，null==null 匹配"跟随系统"项、菜单勾选也正确。规则：任何"选项值含 null 语义"（跟随系统/自动/无）的下拉，组件的模式判定必须区分下拉与按钮组，不能一刀切要求非空选中值；可空类型实参（`T?` 传给 `T`）在泛型定义处编译不过，需把参数本身声明为 `T?`。
+- 另记：本会话两次遇到工作副本被外部并发修改（`InlineLibrarySearchOverlay.kt` 的 import 合并坏行、`MetadataEditorScreen.kt` 的 coverUri 假错）——编译报错先 `git diff` 该文件确认是否外部改动/缓存假错（lesson #40/#48 同族），不要盲目修复或回退他人的在途工作。

@@ -2,6 +2,8 @@ package com.voxly.presentation.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import com.voxly.presentation.theme.ExpressiveAnimations
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -147,7 +149,23 @@ fun InlineLibrarySearchOverlay(
             color = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 3.dp,
             shadowElevation = 8.dp,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                // Touch-through guard: this overlay visually covers the whole screen but a plain
+                // Surface is NOT a hit-test target, so taps/scrolls on its empty areas (below the
+                // results, around the search bar) used to fall through to the library list
+                // beneath and scroll it behind the search sheet. Consume at the MAIN pass — the
+                // overlay's own interactive content (search bar, result items) is a CHILD whose
+                // subtree processes before this root's Main, so typing/tapping results keep
+                // working, while everything BELOW the overlay sees the event as consumed.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Main)
+                                .changes.forEach { it.consume() }
+                        }
+                    }
+                }
         ) {
             Column(
                 modifier = Modifier

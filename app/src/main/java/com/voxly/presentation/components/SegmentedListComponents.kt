@@ -288,13 +288,16 @@ private fun <T> SettingsRowImpl(
     infoValue: String? = null
 ) {
     val switchMode = checked != null && onCheckedChange != null
-    val selectionMode = options.isNotEmpty() && selectedValue != null && onSelected != null
+    // Dropdown rows may legitimately have a NULL selected value (e.g. the "follow system"
+    // language option carries tag=null) — only button-group rows require a real selection.
+    val selectionMode = options.isNotEmpty() && onSelected != null &&
+        (asDropdown || selectedValue != null)
     val rowOnClick: () -> Unit = when {
         onClick != null -> onClick
         switchMode -> ({ onCheckedChange(!checked) })
         else -> ({})
     }
-    if (selectionMode && !asDropdown) {
+    if (selectionMode && !asDropdown && selectedValue != null) {
         SettingsButtonGroupRow(
             title = title,
             subtitle = subtitle,
@@ -472,7 +475,7 @@ private fun <T> SettingsButtonGroupTrailing(
 @Composable
 private fun <T> SettingsDropdownTrailing(
     options: List<SegmentedOption<T>>,
-    selectedValue: T,
+    selectedValue: T?,
     onSelected: (T) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }

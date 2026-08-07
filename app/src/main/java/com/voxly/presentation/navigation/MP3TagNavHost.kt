@@ -160,14 +160,19 @@ private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
                     // Only install the consuming pointer node while exiting — an idle pointerInput
                     // on every entry root makes the ComposeView report edge touches as handled,
                     // which can suppress the system's first predictive-back gesture.
-                    Modifier.pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Initial)
-                                    .changes.forEach { it.consume() }
+                    Modifier
+                        // Cover the WHOLE scene area, not just the exiting content's own bounds:
+                        // a smaller-than-screen exiting page (insets, partial layouts) would
+                        // otherwise leave a rim where taps leak through to the page beneath.
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                        .changes.forEach { it.consume() }
+                                }
                             }
                         }
-                    }
                 } else {
                     Modifier
                 }
