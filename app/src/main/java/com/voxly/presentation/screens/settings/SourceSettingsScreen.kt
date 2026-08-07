@@ -1,9 +1,10 @@
 package com.voxly.presentation.screens.settings
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
+import androidx.compose.foundation.style.MutableStyleState
+import androidx.compose.foundation.style.styleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,9 +57,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -74,6 +73,8 @@ import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.theme.ExpressiveAnimations
+import com.voxly.presentation.theme.VoxlyStyles
+import com.voxly.presentation.theme.dragged
 import com.voxly.presentation.theme.emphasizedTitleMedium
 import com.voxly.presentation.viewmodel.SettingsViewModel
 import com.voxly.presentation.viewmodel.SourceCardItem
@@ -234,7 +235,7 @@ fun SourceSettingsScreen(
  * the header row, multi-select group toggles (combined / lyrics / cover) below.
  * Long-press anywhere to start dragging.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
 private fun SourceCard(
     index: Int,
@@ -251,16 +252,6 @@ private fun SourceCard(
     onAppleCountryChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val animatedScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.02f else 1f,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "source_card_scale"
-    )
-    val animatedElevation by animateDpAsState(
-        targetValue = if (isDragging) 8.dp else 0.dp,
-        animationSpec = MaterialTheme.motionScheme.slowSpatialSpec(),
-        label = "source_card_elevation"
-    )
     val allDisabled = !item.enabledMetadata && !item.enabledLyrics && !item.enabledCover
     var showCountryMenu by remember { mutableStateOf(false) }
     // pointerInput(Unit) runs its block once on first composition, so it captures the
@@ -269,21 +260,26 @@ private fun SourceCard(
     // always starts dragging the source under the finger, even after cards reordered.
     val currentOnDragStart by rememberUpdatedState(onDragStart)
 
+    // Drag lift (scale/dropShadow/zIndex) and disabled fade are owned by
+    // VoxlyStyles.sourceCardStyle, driven by the custom DraggedKey + built-in `disabled`
+    // states at layout/draw phase — no animate*AsState, no recomposition on drag start.
+    val styleState = remember { MutableStyleState(null) }
+    styleState.dragged = isDragging
+    styleState.isEnabled = !allDisabled
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = CardHeight)
-            .scale(animatedScale)
-            .alpha(if (allDisabled) 0.55f else 1f)
             .then(
                 if (isDragging) {
-                    Modifier
-                        .zIndex(1f)
-                        .offset { IntOffset(0, dragOffset.roundToInt()) }
+                    // Dragged card follows the finger via dragOffset (continuous gesture data).
+                    Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }
                 } else {
                     Modifier
                 }
             )
+            .styleable(styleState, VoxlyStyles.sourceCardStyle)
             .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { currentOnDragStart() },
@@ -299,11 +295,9 @@ private fun SourceCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = animatedElevation,
-            pressedElevation = animatedElevation,
-            draggedElevation = animatedElevation
-        )
+        // Drag lift shadow comes from sourceCardStyle's dropShadow; keep the idle card
+        // shadowless (M3 Card's default elevation would add a faint 1.dp shadow).
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
             // Header row: rank badge | name (+ disabled label) | country | drag handle

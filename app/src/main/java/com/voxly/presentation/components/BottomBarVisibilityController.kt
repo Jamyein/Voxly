@@ -43,6 +43,15 @@ class BottomBarVisibilityController {
         private set
 
     /**
+     * While true, the scroll connection is inert (early-returns) so no scroll gesture can
+     * re-show the bar. Set by [hide] (the search overlay pins the bar away while open) and
+     * cleared by [show]/[bind]/[setForcedVisible]. Without this, scrolling the search
+     * results list — which lives inside the screen's nested-scroll chain — would flip the
+     * bar back visible mid-search.
+     */
+    private var isLockedHidden: Boolean = false
+
+    /**
      * Directional accumulator since the last committed transition. Reset on every
      * commit; grows monotonically in the same direction until it crosses [scrollThresholdPx].
      */
@@ -79,6 +88,8 @@ class BottomBarVisibilityController {
                 // Ignore flings from sibling scrollable parents (e.g. a parent LazyColumn
                 // consuming the same gesture). We only react to direct drag.
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
+                // The search overlay owns the bar while open — no scroll may resurrect it.
+                if (isLockedHidden) return Offset.Zero
 
                 val dy = available.y
                 if (dy == 0f) return Offset.Zero
@@ -137,6 +148,7 @@ class BottomBarVisibilityController {
         // Whenever something binds, we reset to visible. Inner screens bind on entry; this
         // guarantees the bar always reappears when entering a scrollable destination.
         isVisible = true
+        isLockedHidden = false
     }
 
     /** Unbind the active driver. When the last binder goes away, we leave state as-is —
@@ -154,6 +166,7 @@ class BottomBarVisibilityController {
             isVisible = true
             accumulatedScrollPx = 0f
             lastDirectionSign = 0f
+            isLockedHidden = false
         }
     }
 
@@ -162,6 +175,19 @@ class BottomBarVisibilityController {
         isVisible = true
         accumulatedScrollPx = 0f
         lastDirectionSign = 0f
+        isLockedHidden = false
+    }
+
+    /**
+     * Force-hide the bar (used by the search overlay while it is open) and lock it hidden
+     * so the screen's nested-scroll connection cannot re-show it mid-search. Call [show]
+     * when the overlay closes.
+     */
+    fun hide() {
+        isVisible = false
+        accumulatedScrollPx = 0f
+        lastDirectionSign = 0f
+        isLockedHidden = true
     }
 
     companion object {

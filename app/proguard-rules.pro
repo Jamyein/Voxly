@@ -67,6 +67,16 @@
 }
 
 # ========================================
+# ComposeFoundationFlags — Styles API inherited text style
+# Same class of risk as the link-buffer flag above: R8 can compile-time evaluate
+# the field write and fold it to false in release builds, silently disabling
+# contentColor/textStyle inheritance (SourceTag label would lose its Style).
+# ========================================
+-assumevalues class androidx.compose.foundation.ComposeFoundationFlags {
+    boolean isInheritedTextStyleEnabled return true;
+}
+
+# ========================================
 # JNI rules (ReplayGain native scanner)
 # Keep class name stable for JNI_OnLoad FindClass/RegisterNatives.
 # The Companion object declares nativeGetAlbumGain — its JNI name encodes

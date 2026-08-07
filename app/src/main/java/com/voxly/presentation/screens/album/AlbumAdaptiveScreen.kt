@@ -46,6 +46,7 @@ fun AlbumAdaptiveScreen(
     onNavigateBack: () -> Unit,
     onNavigateToMetadata: ((String, String?) -> Unit)? = null,
     onNavigateToAlbumDetail: ((AlbumGroup) -> Unit)? = null,
+    onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: AlbumViewModel = hiltViewModel(),
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -114,7 +115,8 @@ fun AlbumAdaptiveScreen(
         AlbumScreenContent(
             viewModel = viewModel,
             onAlbumClick = onAlbumClick,
-            onShowSearchSheet = { showSearchSheet = true },
+            onNavigateToSettings = onNavigateToSettings,
+            onShowSearchSheet = { showSearchSheet = !showSearchSheet },
             searchActive = showSearchSheet,
             onSearchDismiss = { showSearchSheet = false },
             onSearchFileClick = { audioFile ->
@@ -133,7 +135,8 @@ fun AlbumAdaptiveScreen(
                 AlbumScreenContent(
                     viewModel = viewModel,
                     onAlbumClick = onAlbumClick,
-                    onShowSearchSheet = { showSearchSheet = true },
+                    onNavigateToSettings = onNavigateToSettings,
+                    onShowSearchSheet = { showSearchSheet = !showSearchSheet },
                     searchActive = showSearchSheet,
                     onSearchDismiss = { showSearchSheet = false },
                     onSearchFileClick = { audioFile ->

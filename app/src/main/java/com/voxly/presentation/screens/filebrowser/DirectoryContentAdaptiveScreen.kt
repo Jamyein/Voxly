@@ -248,7 +248,7 @@ fun DirectoryContentAdaptiveScreen(
                     },
                     onClearSelection = { viewModel.clearSelection() },
                     onSelectAll = { viewModel.selectAll() },
-                    onShowSearchSheet = { showSearchSheet = true },
+                    onShowSearchSheet = { showSearchSheet = !showSearchSheet },
                     searchActive = showSearchSheet,
                     onSearchDismiss = { showSearchSheet = false },
                     onSearchFileClick = { audioFile ->

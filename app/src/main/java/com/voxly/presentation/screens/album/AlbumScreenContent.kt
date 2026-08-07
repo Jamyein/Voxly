@@ -68,6 +68,7 @@ import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.createAlbumCoverSharedElementKey
 import com.voxly.presentation.components.createAlbumTitleSharedElementKey
 import com.voxly.presentation.components.createAlbumArtistTextSharedElementKey
+import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.screens.filebrowser.AlbumGridItem
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.screens.filebrowser.getLeadingCharacter
@@ -147,6 +148,7 @@ private fun AlbumArtWithSharedElement(
 internal fun AlbumScreenContent(
     viewModel: AlbumViewModel,
     onAlbumClick: (AlbumGroup) -> Unit,
+    onNavigateToSettings: () -> Unit,
     onShowSearchSheet: () -> Unit,
     searchActive: Boolean = false,
     onSearchDismiss: () -> Unit = {},
@@ -261,6 +263,12 @@ internal fun AlbumScreenContent(
                             }
                         }
                     )
+                    IconButton(onClick = onNavigateToSettings) {
+                        Icon(
+                            imageVector = AppIcon.Settings.vector,
+                            contentDescription = stringResource(R.string.nav_settings)
+                        )
+                    }
                 }
             )
         }

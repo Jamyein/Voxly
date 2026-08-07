@@ -3,7 +3,7 @@ package com.voxly.presentation.screens.artist
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,19 +25,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voxly.domain.model.AudioFile
 import com.voxly.presentation.components.AlbumArtImage
+import com.voxly.presentation.components.CoverTransitionBridge
 import com.voxly.presentation.components.DefaultAlbumArtPlaceholder
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import com.voxly.presentation.components.createArtistAvatarSharedElementKey
@@ -49,7 +51,7 @@ import com.voxly.presentation.theme.ExpressiveTypography
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
 import com.voxly.presentation.theme.MaterialShapes
-import com.voxly.presentation.theme.rememberCoverMorphShape
+import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
 
 /**
  * Hero 区域：杂志大字报风格
@@ -70,6 +72,10 @@ fun HeroSection(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
+    // 离开详情页（pop 回列表后）清理桥条目——列表项在过渡期间早已读走，此处清除避免长持位图。
+    DisposableEffect(coverPath) {
+        onDispose { coverPath?.let { CoverTransitionBridge.clear(it) } }
+    }
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
     val artistNameKey = createArtistNameSharedElementKey(artistName)
     val avatarShape = MaterialShapes.Sunny.toShape()
@@ -90,10 +96,13 @@ fun HeroSection(
             overflow = TextOverflow.Ellipsis,
             modifier = if (canUseSharedTransition) {
                 with(sharedTransitionScope) {
-                    Modifier.sharedElement(
+                    // 文本共享过渡必须用 sharedBounds + scaleToBounds：按自然尺寸测量后整体缩放，
+                    // 过渡中不会重新排版（小宽度下 64sp 会省略成 "..." 再跳变完整名）。
+                    Modifier.sharedBounds(
                         rememberSharedContentState(key = artistNameKey),
                         animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = rememberSharedElementTextBoundsTransform()
+                        boundsTransform = rememberSharedElementTextBoundsTransform(),
+                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
                     )
                 }
             } else Modifier
@@ -131,9 +140,17 @@ fun HeroSection(
                         filePath = coverPath,
                         albumId = coverAlbumId,
                         contentDescription = artistName,
-                        size = 64.dp,
+                        // 解码尺寸对齐列表网格瓦片（ArtistGridItem 也用 200.dp）：发布的桥 Painter
+                        // 在网格瓦片上原生分辨率不发虚，且与网格同 URI 同尺寸复用同一 Coil 条目。
+                        // 详情页 64dp 显示由 painter 下采样，视觉不变。
+                        size = 200.dp,
                         modifier = Modifier.fillMaxSize(),
-                        clipShape = avatarShape
+                        clipShape = avatarShape,
+                        // 封面连续性桥：pop 回列表时网格项按 artist.coverPath 同步读回这张
+                        // Painter（与网格项同源同 URI），盖住其异步重加载的 shimmer 占位层。
+                        onSuccess = { result ->
+                            coverPath?.let { CoverTransitionBridge.publish(it, result.painter) }
+                        }
                     )
                 }
             }
@@ -213,29 +230,9 @@ fun SongListItem(
 ) {
     val coverKey = createAlbumArtSharedElementKey(audioFile.path)
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
-    // Level 2 形状渐变源端（艺术家详情页歌曲行）：pop 时从目标页返回，匹配行需"从目标端
-    // 圆角方形渐变回 Cookie"。行级 Animatable：match 形成瞬间 snapTo 圆角方形（此刻被
-    // 目标页盖住、不可见），再以与 bounds 相同的 spring 渐变回 Cookie——overlay 首帧连续。
-    val coverSharedState = if (canUseSharedTransition) {
-        with(sharedTransitionScope) { rememberSharedContentState(key = coverKey) }
-    } else {
-        null
-    }
-    val isCoverMatching = coverSharedState?.isMatchFound == true
+    // 形状渐变只发生在 overlay（OverlayClip 逐帧裁剪）：pop 重入首帧即对端圆角方形，零门控；
+    // 本地渲染恒为稳态 Cookie（clip 在 sharedElement 外层，不进 overlay 录制）。
     val settledCookieShape = MaterialShapes.Cookie9Sided.toShape()
-    val coverShape = if (coverSharedState != null) {
-        val shapeProgress = remember { Animatable(0f) }
-        val morphSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-        LaunchedEffect(isCoverMatching) {
-            if (isCoverMatching) {
-                shapeProgress.snapTo(1f)
-                shapeProgress.animateTo(0f, morphSpec)
-            }
-        }
-        rememberCoverMorphShape(shapeProgress.value)
-    } else {
-        settledCookieShape
-    }
 
     ListItem(
         modifier = modifier.clickable(onClick = onClick),
@@ -245,19 +242,22 @@ fun SongListItem(
         leadingContent = {
             Box(
                 modifier = if (canUseSharedTransition) {
+                    val coverSharedState = with(sharedTransitionScope) { rememberSharedContentState(key = coverKey) }
+                    val morphClip = rememberCoverMorphOverlayClip(animatedVisibilityScope.transition, settled = 0f)
                     with(sharedTransitionScope) {
                         Modifier
                             .size(48.dp)
+                            .clip(settledCookieShape)
                             .sharedElement(
-                                coverSharedState!!,
-                                animatedVisibilityScope = animatedVisibilityScope
+                                coverSharedState,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                clipInOverlayDuringTransition = morphClip
                             )
-                            .clip(coverShape)
                     }
                 } else {
                     Modifier
                         .size(48.dp)
-                        .clip(coverShape)
+                        .clip(settledCookieShape)
                 }
             ) {
                 AlbumArtImage(
@@ -265,9 +265,17 @@ fun SongListItem(
                     albumId = audioFile.mediaStoreAlbumId,
                     contentDescription = audioFile.metadata.title,
                     size = 48.dp,
-                    modifier = Modifier.fillMaxSize(),
-                    clipShape = coverShape
+                    modifier = Modifier.fillMaxSize()
                 )
+                // 封面连续性桥：pop 时同步读编辑器封面 Painter（像素级同一），盖住行侧异步占位层。
+                CoverTransitionBridge.coverByPath[audioFile.path]?.let { painter ->
+                    Image(
+                        painter = painter,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
             }
         },
         content = {

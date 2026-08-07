@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
@@ -109,6 +110,7 @@ fun AlbumArtImage(
     preResolvedUri: Uri? = null,
     shimmerWhileLoading: Boolean = true,
     clipShape: Shape? = null,
+    onSuccess: ((AsyncImagePainter.State.Success) -> Unit)? = null,
     placeholder: @Composable () -> Unit = { DefaultAlbumArtPlaceholder(size = size) }
 ) {
     val context = LocalContext.current
@@ -178,7 +180,10 @@ fun AlbumArtImage(
                     modifier = asyncModifier.focusable(false),
                     contentScale = contentScale,
                     onError = { loadFailed = true },
-                    onSuccess = { imageLoaded = true }
+                    onSuccess = { result ->
+                        imageLoaded = true
+                        onSuccess?.invoke(result)
+                    }
                 )
         }
     }

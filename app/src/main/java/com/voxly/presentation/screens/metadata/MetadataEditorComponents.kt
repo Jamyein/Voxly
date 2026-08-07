@@ -1,6 +1,5 @@
 package com.voxly.presentation.screens.metadata
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -22,6 +21,8 @@ import com.voxly.presentation.components.rememberRoleAccent
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.theme.emphasizedTitleMedium
+import com.voxly.presentation.theme.ExpressiveAnimations
+import com.voxly.presentation.theme.rememberChevronRotation
 
 /**
  * Section title component.
@@ -128,11 +129,7 @@ fun ReplayGainSection(
                         style = MaterialTheme.typography.titleSmall
                     )
                 }
-                val chevronRotation by animateFloatAsState(
-                    targetValue = if (expanded) 180f else 0f,
-                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                    label = "replayGainChevron"
-                )
+                val chevronRotation = rememberChevronRotation(expanded, label = "replayGainChevron")
                 Icon(
                     imageVector = Icons.Default.ExpandMore,
                     contentDescription = if (expanded) stringResource(R.string.collapse) else stringResource(R.string.expand),
@@ -141,8 +138,15 @@ fun ReplayGainSection(
                 )
             }
 
-            // Expanded content
-            if (expanded) {
+            // Expanded content — animated expand/collapse on the motion scheme, consistent
+            // with the rest of the app (previously a hard pop-in). Fully qualified: this
+            // section sits inside a Column scope whose ColumnScope.AnimatedVisibility would
+            // shadow the top-level one (lesson #42).
+            androidx.compose.animation.AnimatedVisibility(
+                visible = expanded,
+                enter = ExpressiveAnimations.sectionExpandEnter(),
+                exit = ExpressiveAnimations.sectionExpandExit()
+            ) {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Show error if present

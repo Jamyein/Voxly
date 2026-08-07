@@ -145,16 +145,23 @@ private fun pageTransitionMetadata(type: PageTransitionType): Map<String, Any> {
  * fall through the new screen's empty areas onto the list beneath, and during a pop the invisible
  * outgoing screen (rendered on top) swallows every tap. AnimatedContent gives each entering/exiting
  * content its own AnimatedVisibilityScope; the exiting content's EnterExitState targets PostExit
- * while the entering/settled content targets Visible, so we consume every pointer event (Initial
- * pass) on the wrapper only while it is exiting — the incoming screen stays interactive the moment
- * it appears.
+ * while the entering/settled content targets Visible.
+ *
+ * Robustness (lesson #54): the consume decision is read from `transition.targetState` **per event**
+ * inside the pointerInput (a live snapshot read), not only at composition time. This engages the
+ * moment the state leaves Visible with zero recomposition lag, and releases immediately when a
+ * predictive-back gesture is cancelled (targetState returns to Visible). The pointerInput is still
+ * installed conditionally (only while exiting) so the settled page has NO pointerInput node on its
+ * root — an idle one would make the ComposeView report every edge touch as handled and suppress
+ * the system's first predictive-back gesture.
  */
 @Composable
 private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
     NavEntryDecorator<NavKey>(
         decorate = @Composable { entry ->
+            val transition = LocalNavAnimatedContentScope.current.transition
             val exiting =
-                LocalNavAnimatedContentScope.current.transition.targetState != EnterExitState.Visible
+                transition.targetState != EnterExitState.Visible
             val blockModifier =
                 if (exiting) {
                     // Only install the consuming pointer node while exiting — an idle pointerInput
@@ -168,8 +175,10 @@ private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
                         .pointerInput(Unit) {
                             awaitPointerEventScope {
                                 while (true) {
-                                    awaitPointerEvent(PointerEventPass.Initial)
-                                        .changes.forEach { it.consume() }
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (transition.targetState != EnterExitState.Visible) {
+                                        event.changes.forEach { it.consume() }
+                                    }
                                 }
                             }
                         }
@@ -562,6 +571,7 @@ private fun MP3TagNavDisplay(
             entry<Albums>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 AlbumAdaptiveScreen(
+                    onNavigateToSettings = { topLevelBackStack.add(Settings) },
                     onNavigateToAlbumDetail = { albumGroup ->
                         // 携带列表页已渲染的封面来源（与 AlbumGridItem 的选图逻辑一致），
                         // 详情页首帧即可命中同一 memoryCacheKey 的位图。
@@ -591,6 +601,7 @@ private fun MP3TagNavDisplay(
                 var showSearchSheet by remember { mutableStateOf(false) }
                 ArtistScreenContent(
                     viewModel = artistViewModel,
+                    onNavigateToSettings = { topLevelBackStack.add(Settings) },
                     onArtistClick = { artistGroup ->
                         topLevelBackStack.add(ArtistDetail(artistGroup.name))
                     },
@@ -621,7 +632,7 @@ private fun MP3TagNavDisplay(
                 )
             }
 
-            entry<Settings>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
+            entry<Settings>(metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)) {
                 SettingsEntry(topLevelBackStack)
             }
 

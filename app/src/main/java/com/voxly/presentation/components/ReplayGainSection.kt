@@ -1,11 +1,6 @@
 package com.voxly.presentation.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,6 +39,8 @@ import com.voxly.R
 import com.voxly.domain.model.ReplayGainInfo
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
+import com.voxly.presentation.theme.ExpressiveAnimations
+import com.voxly.presentation.theme.rememberChevronRotation
 import com.voxly.presentation.viewmodel.ReplayGainScanError
 
 /**
@@ -93,11 +90,7 @@ fun ReplayGainSection(
                         style = MaterialTheme.typography.titleSmall
                     )
                 }
-                val chevronRotation by animateFloatAsState(
-                    targetValue = if (expanded) 180f else 0f,
-                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                    label = "replayGainChevron"
-                )
+                val chevronRotation = rememberChevronRotation(expanded, label = "replayGainChevron")
                 Icon(
                     imageVector = Icons.Default.ExpandMore,
                     contentDescription = if (expanded) stringResource(R.string.collapse) else stringResource(R.string.expand),
@@ -109,12 +102,8 @@ fun ReplayGainSection(
             // with the rest of the app (the plain `if` previously popped in with no animation).
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically(
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                ) + fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
-                exit = shrinkVertically(
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                ) + fadeOut(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec())
+                enter = ExpressiveAnimations.sectionExpandEnter(),
+                exit = ExpressiveAnimations.sectionExpandExit()
             ) {
                 Spacer(modifier = Modifier.height(12.dp))
 

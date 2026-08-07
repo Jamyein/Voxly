@@ -47,6 +47,7 @@ fun ArtistAdaptiveScreen(
     onNavigateBack: () -> Unit,
     onNavigateToMetadata: ((String, String?) -> Unit)? = null,
     onNavigateToArtistDetail: ((ArtistGroup) -> Unit)? = null,
+    onNavigateToSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: ArtistViewModel = hiltViewModel(),
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -123,7 +124,8 @@ fun ArtistAdaptiveScreen(
             ArtistScreenContent(
                 viewModel = viewModel,
                 onArtistClick = onArtistClick,
-                onShowSearchSheet = { showSearchSheet = true },
+                onNavigateToSettings = onNavigateToSettings,
+                onShowSearchSheet = { showSearchSheet = !showSearchSheet },
                 searchActive = showSearchSheet,
                 onSearchDismiss = { showSearchSheet = false },
                 onSearchFileClick = { audioFile ->

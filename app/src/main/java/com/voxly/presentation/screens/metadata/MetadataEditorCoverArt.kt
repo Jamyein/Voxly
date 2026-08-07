@@ -3,10 +3,8 @@ package com.voxly.presentation.screens.metadata
 import android.net.Uri
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -28,11 +26,12 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.voxly.R
 import com.voxly.presentation.components.applySharedMemoryCache
+import com.voxly.presentation.components.CoverTransitionBridge
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import com.voxly.presentation.components.RoleGradientBadge
 import com.voxly.presentation.components.rememberRoleAccent
 import com.voxly.presentation.theme.emphasizedTitleMedium
-import com.voxly.presentation.theme.rememberCoverMorphShape
+import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
 import com.voxly.presentation.theme.rememberSettledCoverShape
 
 /**
@@ -78,6 +77,10 @@ fun AlbumArtSection(
     val roleAccent = rememberRoleAccent(filePath ?: "")
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        // 离开编辑器（pop 完成后）清理桥条目——列表行在过渡期间早已读走，此处清除只是避免长持位图。
+        DisposableEffect(filePath) {
+            onDispose { filePath?.let { CoverTransitionBridge.clear(it) } }
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -124,32 +127,26 @@ fun AlbumArtSection(
                 )
             }
 
-            val hasSharedElement = coverKey != null && sharedTransitionScope != null && animatedContentScope != null
-            val sharedModifier = if (hasSharedElement) {
+            // 形状渐变全部发生在 overlay：`clipInOverlayDuringTransition`（OverlayClip）让框架在
+            // 过渡期间逐帧裁剪（首帧即对端形状 = 列表行 Cookie，随后随 bounds 同 spec 渐变到
+            // 本端圆角方形），本地渲染恒为稳态圆角方形。clip 放在 sharedElement **外层**（不进
+            // overlay 录制），避免与 OverlayClip 的 morph 求交削形。
+            val coverShape = rememberSettledCoverShape()
+            val sharedModifier = if (coverKey != null && sharedTransitionScope != null && animatedContentScope != null) {
+                val morphClip = rememberCoverMorphOverlayClip(
+                    animatedContentScope.transition,
+                    settled = 1f
+                )
+                val sharedState = with(sharedTransitionScope) { rememberSharedContentState(key = coverKey) }
                 with(sharedTransitionScope) {
                     Modifier.sharedElement(
-                        sharedTransitionScope.rememberSharedContentState(key = coverKey),
-                        animatedVisibilityScope = animatedContentScope
+                        sharedState,
+                        animatedVisibilityScope = animatedContentScope,
+                        clipInOverlayDuringTransition = morphClip
                     )
                 }
             } else {
                 Modifier
-            }
-
-            // Level 2 形状渐变目标端：progress 0→1 时 Cookie9Sided → 圆角方形（Morph 插值），
-            // 与 bounds 弹簧同源帧同步（transition.animateFloat 挂在同一个 AnimatedVisibilityScope
-            // 过渡上）。稳态（无共享过渡时）直接用 Morph 终点圆角方形，视觉上 ≈ extraLarge。
-            val coverShape = if (hasSharedElement) {
-                val progress by animatedContentScope.transition.animateFloat(
-                    transitionSpec = { MaterialTheme.motionScheme.defaultSpatialSpec() },
-                    label = "editorCoverMorph",
-                    targetValueByState = { state ->
-                        if (state == EnterExitState.Visible) 1f else 0f
-                    }
-                )
-                rememberCoverMorphShape(progress)
-            } else {
-                rememberSettledCoverShape()
             }
 
             // 占位层垫底 + onSuccess 门控（分层模式，同 AlbumArtImage）：解码期间不闪空白，
@@ -158,8 +155,8 @@ fun AlbumArtSection(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(sharedModifier)
                     .clip(coverShape)
+                    .then(sharedModifier)
             ) {
                 if (albumArtRequest != null) {
                     if (!coverImageLoaded) {
@@ -176,9 +173,16 @@ fun AlbumArtSection(
                     AsyncImage(
                         model = albumArtRequest,
                         contentDescription = stringResource(R.string.cd_album_art),
-                        modifier = Modifier.fillMaxSize().clip(coverShape),
+                        // 不加内层 clip：外层 Box 的 settled clip 负责本地渲染，overlay 由
+                        // OverlayClip 裁剪——内层 clip 会被录制进 overlay 与 morph 求交削形。
+                        modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
-                        onSuccess = { coverImageLoaded = true },
+                        onSuccess = { result ->
+                            coverImageLoaded = true
+                            // 发布到桥：pop 时列表行同步读回同一张 Painter（像素级一致），
+                            // 消除共享过渡接管瞬间的占位层 / URI 不一致 / 上采样闪烁。
+                            filePath?.let { CoverTransitionBridge.publish(it, result.painter) }
+                        },
                         onError = { coverImageLoaded = false }
                     )
                 } else {

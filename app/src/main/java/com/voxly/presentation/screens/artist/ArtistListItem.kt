@@ -3,9 +3,13 @@ package com.voxly.presentation.screens.artist
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
+import androidx.compose.foundation.style.rememberUpdatedStyleState
+import androidx.compose.foundation.style.styleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +42,7 @@ import com.voxly.R
 import com.voxly.domain.model.ArtistListItemState
 import androidx.compose.foundation.layout.aspectRatio
 import com.voxly.presentation.components.AlbumArtImage
+import com.voxly.presentation.components.CoverTransitionBridge
 import com.voxly.presentation.components.DefaultAlbumArtPlaceholder
 import com.voxly.presentation.components.rememberRoleAccent
 import com.voxly.presentation.components.roleAccentGradient
@@ -47,7 +53,7 @@ import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.theme.MaterialShapes
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
-import com.voxly.presentation.theme.scaleOnPress
+import com.voxly.presentation.theme.VoxlyStyles
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -95,6 +101,16 @@ internal fun ArtistListItem(
                     modifier = Modifier.fillMaxSize(),
                     clipShape = MaterialShapes.Sunny.toShape()
                 )
+                // 封面连续性桥：pop 回列表时同步读详情页发布的 Painter（key = artist.coverPath，
+                // 与详情 HeroSection 的 coverPath 同源），盖住头像异步重加载的占位层。
+                CoverTransitionBridge.coverByPath[artist.coverPath]?.let { painter ->
+                    Image(
+                        painter = painter,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
             } else {
                 DefaultAlbumArtPlaceholder(size = 48.dp)
             }
@@ -108,10 +124,11 @@ internal fun ArtistListItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = if (canUseSharedTransition) {
                     with(sharedTransitionScope) {
-                        Modifier.sharedElement(
+                        Modifier.sharedBounds(
                             rememberSharedContentState(key = artistNameKey),
                             animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = rememberSharedElementTextBoundsTransform()
+                            boundsTransform = rememberSharedElementTextBoundsTransform(),
+                            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
                         )
                     }
                 } else Modifier
@@ -130,7 +147,7 @@ internal fun ArtistListItem(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
 internal fun ArtistGridItem(
     artist: ArtistListItemState,
@@ -149,6 +166,8 @@ internal fun ArtistGridItem(
     val roleAccent = rememberRoleAccent(artist.name)
 
     val interactionSource = remember { MutableInteractionSource() }
+    // Press scale feedback is owned by VoxlyStyles.pressFeedbackStyle (Style-driven, layout/draw phase).
+    val styleState = rememberUpdatedStyleState(interactionSource)
 
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -165,7 +184,7 @@ internal fun ArtistGridItem(
                         )
                         .clickable(interactionSource = interactionSource, onClick = onClick)
                         .clip(MaterialShapes.Sunny.toShape())
-                        .scaleOnPress(interactionSource, label = "artistGridItemScale")
+                        .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
                 }
             } else {
                 Modifier
@@ -173,7 +192,7 @@ internal fun ArtistGridItem(
                     .aspectRatio(1f)
                     .clickable(interactionSource = interactionSource, onClick = onClick)
                     .clip(MaterialShapes.Sunny.toShape())
-                    .scaleOnPress(interactionSource, label = "artistGridItemScale")
+                    .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
             },
             contentAlignment = Alignment.Center
         ) {
@@ -186,6 +205,16 @@ internal fun ArtistGridItem(
                     modifier = Modifier.fillMaxSize(),
                     clipShape = MaterialShapes.Sunny.toShape()
                 )
+                // 封面连续性桥：pop 回网格时同步读详情页发布的 Painter（key = artist.coverPath），
+                // 盖住网格项异步重加载的 shimmer 占位层（浅色主题下呈白色遮罩闪烁）。
+                CoverTransitionBridge.coverByPath[artist.coverPath]?.let { painter ->
+                    Image(
+                        painter = painter,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
             } else {
                 Box(
                     modifier = Modifier
@@ -215,10 +244,11 @@ internal fun ArtistGridItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = if (canUseSharedTransition) {
                     with(sharedTransitionScope) {
-                        Modifier.sharedElement(
+                        Modifier.sharedBounds(
                             rememberSharedContentState(key = artistNameKey),
                             animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = rememberSharedElementTextBoundsTransform()
+                            boundsTransform = rememberSharedElementTextBoundsTransform(),
+                            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
                         )
                     }
                 } else Modifier

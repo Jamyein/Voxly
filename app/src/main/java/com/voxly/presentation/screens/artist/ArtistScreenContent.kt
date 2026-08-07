@@ -57,6 +57,7 @@ import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.chainNestedScrollConnections
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
+import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.screens.filebrowser.getLeadingCharacter
 import com.voxly.presentation.viewmodel.ArtistViewModel
 import kotlinx.coroutines.launch
@@ -66,6 +67,7 @@ import kotlinx.coroutines.launch
 internal fun ArtistScreenContent(
     viewModel: ArtistViewModel,
     onArtistClick: (ArtistGroup) -> Unit,
+    onNavigateToSettings: () -> Unit,
     onShowSearchSheet: () -> Unit,
     searchActive: Boolean = false,
     onSearchDismiss: () -> Unit = {},
@@ -145,6 +147,12 @@ internal fun ArtistScreenContent(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = stringResource(R.string.cd_search)
+                        )
+                    }
+                    IconButton(onClick = onNavigateToSettings) {
+                        Icon(
+                            imageVector = AppIcon.Settings.vector,
+                            contentDescription = stringResource(R.string.nav_settings)
                         )
                     }
                 }

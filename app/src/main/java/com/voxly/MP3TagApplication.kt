@@ -2,6 +2,8 @@ package com.voxly
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.runtime.ComposeRuntimeFlags
 import androidx.compose.runtime.ExperimentalComposeApi
 import androidx.hilt.work.HiltWorkerFactory
@@ -55,6 +57,11 @@ class MP3TagApplication : Application(), Configuration.Provider, SingletonImageL
         super.onCreate()
         @OptIn(ExperimentalComposeApi::class)
         ComposeRuntimeFlags.isLinkBufferComposerEnabled = true
+
+        // Styles API: propagate contentColor/textStyle from styleable parents to children
+        // (SourceTag label inherits labelSmall/onTertiaryContainer from its Style).
+        @OptIn(ExperimentalFoundationApi::class)
+        ComposeFoundationFlags.isInheritedTextStyleEnabled = true
 
         Timber.tag("Voxly").i("Application created")
         Thread.setDefaultUncaughtExceptionHandler(CrashHandler())

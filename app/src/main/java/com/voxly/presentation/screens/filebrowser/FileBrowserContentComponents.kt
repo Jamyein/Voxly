@@ -15,6 +15,9 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.toShape
 import com.voxly.presentation.components.LibraryRefreshBox
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
+import androidx.compose.foundation.style.rememberUpdatedStyleState
+import androidx.compose.foundation.style.styleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -32,7 +35,7 @@ import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.components.RoleGradientBadge
 import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.rememberRoleAccentAt
-import com.voxly.presentation.theme.scaleOnPress
+import com.voxly.presentation.theme.VoxlyStyles
 import com.voxly.presentation.viewmodel.SelectedDirectory
 
 /**
@@ -267,9 +270,10 @@ fun ErrorContent(message: String) {
  * Directory item hero card.
  *
  * 每个文件夹一张 Hero 瓦片：Cookie9Sided 渐变徽章 + 大号目录名 + 计数 pill，
- * 底色按索引轮换主/次/第三色，让网格有呼吸感。按压 0.97 缩放 + 弹簧回弹。
+ * 底色按索引轮换主/次/第三色，让网格有呼吸感。按压缩放反馈由 VoxlyStyles.pressFeedbackStyle 驱动
+ * （Style 层，layout/draw 阶段；与其它可点 tile 的 0.96 统一，替换原 scaleOnPress 的 0.97）。
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
 fun DirectoryItem(
     directory: SelectedDirectory,
@@ -279,11 +283,13 @@ fun DirectoryItem(
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    // Press scale feedback is owned by VoxlyStyles.pressFeedbackStyle (Style-driven, layout/draw phase).
+    val styleState = rememberUpdatedStyleState(interactionSource)
 
     val roleAccent = rememberRoleAccentAt(index)
 
     Card(
-        modifier = modifier.scaleOnPress(interactionSource, pressedScale = 0.97f, label = "directoryItemScale"),
+        modifier = modifier.styleable(styleState, VoxlyStyles.pressFeedbackStyle),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = roleAccent.container),
         interactionSource = interactionSource,

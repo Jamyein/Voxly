@@ -3,10 +3,13 @@ package com.voxly.presentation.screens.filebrowser
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
+import androidx.compose.foundation.style.rememberUpdatedStyleState
+import androidx.compose.foundation.style.styleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -30,13 +32,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +48,7 @@ import com.voxly.domain.model.AlbumGroup
 import com.voxly.domain.model.ArtistGroup
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.AlbumCoverDecodeSize
+import com.voxly.presentation.components.CoverTransitionBridge
 import com.voxly.presentation.components.rememberRoleAccent
 import com.voxly.presentation.components.roleAccentGradient
 import com.voxly.presentation.components.DefaultAlbumArtPlaceholder
@@ -57,10 +60,11 @@ import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.screens.album.getAlbumDisplayYearString
 import com.voxly.presentation.theme.MaterialShapes
+import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
 import com.voxly.presentation.theme.rememberSharedElementTitleBoundsTransform
-import com.voxly.presentation.theme.scaleOnPress
+import com.voxly.presentation.theme.VoxlyStyles
 import timber.log.Timber
 
 @Composable
@@ -148,7 +152,7 @@ internal fun AlbumListItem(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
 internal fun AlbumGridItem(
     album: AlbumGroup,
@@ -176,61 +180,51 @@ internal fun AlbumGridItem(
     }
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
 
-    // 封面圆角在共享过渡中渐变（Level 2：push/pop 双向）。overlay 渲染目标端内容的实时快照，
-    // 两端各自驱动圆角。pop 时从详情页返回，匹配瓦片需"从目标端 28dp 渐变回 12dp"：
-    // 用行级 Animatable——match 形成瞬间 snapTo 28dp（此刻被详情页盖住、不可见），再以与
-    // bounds 相同的 spring 渐变回 12dp——overlay 首帧圆角连续，无跳变/闪。非匹配瓦片保持 12dp。
-    val coverSharedState = if (canUseSharedTransition) {
-        with(sharedTransitionScope) { rememberSharedContentState(key = albumCoverKey) }
-    } else {
-        null
-    }
-    val isCoverMatching = coverSharedState?.isMatchFound == true
+    // 封面圆角在共享过渡中渐变（push/pop 双向）。overlay 渲染目标端内容的实时快照，
+    // OverlayClip（clipInOverlayDuringTransition）让框架逐帧裁剪——pop 重入首帧即对端 28dp，
+    // 与 bounds 同 spec 渐变回 12dp，零门控、首帧连续。本地渲染恒为稳态 12dp（clip 在
+    // sharedElement 外层，不进 overlay 录制），非匹配瓦片/无过渡时保持 12dp。
     val settledGridShape = MaterialTheme.shapes.medium
-    val coverShape = if (coverSharedState != null) {
-        val cornerAnim = remember { Animatable(12f) }
-        val morphSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-        LaunchedEffect(isCoverMatching) {
-            if (isCoverMatching) {
-                cornerAnim.snapTo(28f)
-                cornerAnim.animateTo(12f, morphSpec)
-            }
-        }
-        RoundedCornerShape(cornerAnim.value.dp)
-    } else {
-        settledGridShape
-    }
 
     // 无封面时用角色渐变 + 首字母占位；name hash 保证同一专辑颜色稳定（无需调用点传 index）
     val roleAccent = rememberRoleAccent(album.name)
 
     val interactionSource = remember { MutableInteractionSource() }
+    // Press scale feedback is owned by VoxlyStyles.pressFeedbackStyle (Style-driven, layout/draw phase).
+    val styleState = rememberUpdatedStyleState(interactionSource)
 
     Column(
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
             modifier = if (canUseSharedTransition) {
+                val coverSharedState = with(sharedTransitionScope) { rememberSharedContentState(key = albumCoverKey) }
+                val cornerClip = rememberCornerMorphOverlayClip(
+                    animatedVisibilityScope.transition,
+                    settledCornerDp = 12f,
+                    targetCornerDp = 28f
+                )
                 with(sharedTransitionScope) {
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
+                        .clip(settledGridShape)
                         .sharedElement(
-                            coverSharedState!!,
+                            coverSharedState,
                             animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = rememberSharedElementBoundsTransform()
+                            boundsTransform = rememberSharedElementBoundsTransform(),
+                            clipInOverlayDuringTransition = cornerClip
                         )
                         .clickable(interactionSource = interactionSource, onClick = onClick)
-                        .clip(coverShape)
-                        .scaleOnPress(interactionSource, label = "albumGridItemScale")
+                        .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
                 }
             } else {
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
                     .clickable(interactionSource = interactionSource, onClick = onClick)
-                    .clip(coverShape)
-                    .scaleOnPress(interactionSource, label = "albumGridItemScale")
+                    .clip(settledGridShape)
+                    .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
             },
             contentAlignment = Alignment.Center
         ) {
@@ -243,9 +237,18 @@ internal fun AlbumGridItem(
                     // 详情页最终态原生分辨率、无上采样；列表端由 painter 缩放到瓦片尺寸。
                     size = AlbumCoverDecodeSize,
                     modifier = Modifier.fillMaxSize(),
-                    clipShape = coverShape,
                     crossfade = false
                 )
+                // 封面连续性桥：pop 回网格时同步读详情页发布的 Painter（key = 瓦片自己的
+                // coverFile.path，NavKey 的 initialCoverPath 与之同源），盖住瓦片异步重加载的占位层。
+                CoverTransitionBridge.coverByPath[coverFile.path]?.let { painter ->
+                    Image(
+                        painter = painter,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
             } else {
                 Box(
                     modifier = Modifier

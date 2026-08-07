@@ -114,6 +114,9 @@
     <string name="file_search_empty">没有找到匹配的文件</string>
     <string name="file_search_searching">正在搜索…</string>
     <string name="search_tip">输入关键词进行搜索</string>
+    <string name="search_clear_query">清除搜索内容</string>
+    <string name="close_search">关闭搜索</string>
+    <string name="clear">清除</string>
     <string name="file_sort_label">排序</string>
     <string name="file_sort_name_asc">名称 (A-Z)</string>
     <string name="file_sort_name_desc">名称 (Z-A)</string>

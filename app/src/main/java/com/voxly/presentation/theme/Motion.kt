@@ -25,8 +25,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
@@ -35,8 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -196,8 +192,11 @@ object ExpressiveAnimations {
         PageTransitionType.FadePage -> {
             val enter = fadePageEnter()
             val exit = fadePageExit()
-            val predictive = predictiveScaleEnter(scale = 0.94f) togetherWith
-                predictiveScaleExit(scale = 0.94f)
+            // Real top-level tabs are never popped (tab switches go through addTopLevel, no
+            // back-stack entries), so this predictive is defensive only — a fast pure fade,
+            // no scale travel, matching the tab transition itself.
+            val predictive = fadeIn(animationSpec = PredictiveBackTween) togetherWith
+                fadeOut(animationSpec = PredictiveBackTween)
             PageTransitions(
                 enter = enter,
                 exit = exit,
@@ -257,16 +256,16 @@ object ExpressiveAnimations {
     }
 
     // ===== Fade page — top-level tab switches (directionless, unlike shared axis) =====
-    // Scale travel widened to 0.96 so tab switches read as a real depth change, not a faint
-    // crossfade.
+    // Tab switches are a high-frequency interaction (tens per day), so per the
+    // design-engineering frequency rule the motion is drastically reduced: fast-tier pure
+    // opacity fade, no scale travel — opacity-only keeps grid alignment intact between tabs.
 
     @Composable
     private fun fadePageEnter(): EnterTransition {
         if (LocalReducedMotion.current) return EnterTransition.None
         val scheme = MaterialTheme.motionScheme
         return remember(scheme) {
-            fadeIn(animationSpec = PageFadeSpring) +
-                scaleIn(initialScale = 0.96f, animationSpec = scheme.slowSpatialSpec())
+            fadeIn(animationSpec = scheme.fastEffectsSpec())
         }
     }
 
@@ -275,13 +274,12 @@ object ExpressiveAnimations {
         if (LocalReducedMotion.current) return ExitTransition.None
         val scheme = MaterialTheme.motionScheme
         return remember(scheme) {
-            fadeOut(animationSpec = PageFadeSpring) +
-                scaleOut(targetScale = 0.96f, animationSpec = scheme.slowSpatialSpec())
+            fadeOut(animationSpec = scheme.fastEffectsSpec())
         }
     }
 
     // ===== Shared Axis X — lateral navigation (settings, directory content, scan flows) =====
-    // M3 guidance favors a modest slide: 1/3 of the width instead of a full-width sweep, with
+    // M3 guidance favors a modest slide: 30% of the width instead of a full-width sweep, with
     // both pages moving in the same direction (parallax) so the push feels directed but light.
 
     @Composable
@@ -291,7 +289,7 @@ object ExpressiveAnimations {
         return remember(scheme) {
             slideInHorizontally(
                 animationSpec = scheme.slowSpatialSpec(),
-                initialOffsetX = { it / 3 },
+                initialOffsetX = { it * 3 / 10 },
             ) + fadeIn(animationSpec = PageFadeSpring)
         }
     }
@@ -303,7 +301,7 @@ object ExpressiveAnimations {
         return remember(scheme) {
             slideOutHorizontally(
                 animationSpec = scheme.slowSpatialSpec(),
-                targetOffsetX = { -it / 3 },
+                targetOffsetX = { -it * 3 / 10 },
             ) + fadeOut(animationSpec = PageFadeSpring)
         }
     }
@@ -315,7 +313,7 @@ object ExpressiveAnimations {
         return remember(scheme) {
             slideInHorizontally(
                 animationSpec = scheme.slowSpatialSpec(),
-                initialOffsetX = { -it / 3 },
+                initialOffsetX = { -it * 3 / 10 },
             ) + fadeIn(animationSpec = PageFadeSpring)
         }
     }
@@ -327,7 +325,7 @@ object ExpressiveAnimations {
         return remember(scheme) {
             slideOutHorizontally(
                 animationSpec = scheme.slowSpatialSpec(),
-                targetOffsetX = { it / 3 },
+                targetOffsetX = { it * 3 / 10 },
             ) + fadeOut(animationSpec = PageFadeSpring)
         }
     }
@@ -407,7 +405,7 @@ object ExpressiveAnimations {
         return remember(fromStart) {
             slideInHorizontally(
                 animationSpec = PredictiveBackTweenSlide,
-                initialOffsetX = { if (fromStart) -it / 3 else it / 3 },
+                initialOffsetX = { if (fromStart) -it * 3 / 10 else it * 3 / 10 },
             ) + fadeIn(animationSpec = PredictiveBackTween)
         }
     }
@@ -418,7 +416,7 @@ object ExpressiveAnimations {
         return remember(fromStart) {
             slideOutHorizontally(
                 animationSpec = PredictiveBackTweenSlide,
-                targetOffsetX = { if (fromStart) it / 3 else -it / 3 },
+                targetOffsetX = { if (fromStart) it * 3 / 10 else -it * 3 / 10 },
             ) + fadeOut(animationSpec = PredictiveBackTween)
         }
     }
@@ -463,31 +461,114 @@ object ExpressiveAnimations {
         }
     }
 
-    // ===== Search overlay — library search sheet dropping from the top =====
-    // Fast-tier spring slide replaces the old inline tween(220/180); a spring here animates
-    // translation only (no re-layout), so the slight overshoot reads as a lively drop.
+    // ===== Expandable sections — expand/collapse content reveal =====
+    // Centralized from three duplicated inline implementations (ReplayGainSection,
+    // EditHistorySheet, MetadataEditorComponents). Default spatial spring for the height,
+    // default effects spring for the fade — sections follow the MotionScheme and collapse
+    // to a single frame under reduced motion.
 
     @Composable
-    fun searchOverlayEnter(): EnterTransition {
+    fun sectionExpandEnter(): EnterTransition {
         if (LocalReducedMotion.current) return EnterTransition.None
         val scheme = MaterialTheme.motionScheme
         return remember(scheme) {
-            slideInVertically(
-                animationSpec = scheme.fastSpatialSpec(),
-                initialOffsetY = { -it },
-            ) + fadeIn(animationSpec = scheme.fastEffectsSpec())
+            expandVertically(animationSpec = scheme.defaultSpatialSpec()) +
+                fadeIn(animationSpec = scheme.defaultEffectsSpec())
         }
     }
 
     @Composable
-    fun searchOverlayExit(): ExitTransition {
+    fun sectionExpandExit(): ExitTransition {
+        if (LocalReducedMotion.current) return ExitTransition.None
+        val scheme = MaterialTheme.motionScheme
+        return remember(scheme) {
+            shrinkVertically(animationSpec = scheme.defaultSpatialSpec()) +
+                fadeOut(animationSpec = scheme.defaultEffectsSpec())
+        }
+    }
+
+    // ===== Top-bar title — hero-detail titles fading in/out as the page scrolls =====
+    // Pure opacity (no scale — a scaled headline reads as a jump), default effects spring.
+
+    @Composable
+    fun topBarTitleEnter(): EnterTransition {
+        if (LocalReducedMotion.current) return EnterTransition.None
+        val scheme = MaterialTheme.motionScheme
+        return remember(scheme) { fadeIn(animationSpec = scheme.defaultEffectsSpec()) }
+    }
+
+    @Composable
+    fun topBarTitleExit(): ExitTransition {
+        if (LocalReducedMotion.current) return ExitTransition.None
+        val scheme = MaterialTheme.motionScheme
+        return remember(scheme) { fadeOut(animationSpec = scheme.defaultEffectsSpec()) }
+    }
+
+    // ===== Search overlay — docked search view (scrim + panel + staggered results) =====
+    // Three-layer motion per the M3 search-view pattern: the scrim fades in first (fast
+    // effects spring), the rounded panel then drops in with the scheme's DEFAULT spatial
+    // spring (deeper than the old fast tier — reads as a deliberate sheet, not a snappy
+    // dropdown), and results stagger in per index. The old single fast-tier slide is
+    // replaced because the panel now sits on a scrim: a fast overshoot on a layered
+    // surface reads as jitter.
+
+    @Composable
+    fun searchScrimEnter(): EnterTransition {
+        if (LocalReducedMotion.current) return EnterTransition.None
+        val scheme = MaterialTheme.motionScheme
+        return remember(scheme) {
+            fadeIn(animationSpec = scheme.fastEffectsSpec())
+        }
+    }
+
+    @Composable
+    fun searchScrimExit(): ExitTransition {
+        if (LocalReducedMotion.current) return ExitTransition.None
+        val scheme = MaterialTheme.motionScheme
+        return remember(scheme) {
+            fadeOut(animationSpec = scheme.fastEffectsSpec())
+        }
+    }
+
+    @Composable
+    fun searchPanelEnter(): EnterTransition {
+        if (LocalReducedMotion.current) return EnterTransition.None
+        val scheme = MaterialTheme.motionScheme
+        return remember(scheme) {
+            slideInVertically(
+                animationSpec = scheme.defaultSpatialSpec(),
+                initialOffsetY = { -it },
+            ) + fadeIn(animationSpec = scheme.defaultEffectsSpec())
+        }
+    }
+
+    @Composable
+    fun searchPanelExit(): ExitTransition {
         if (LocalReducedMotion.current) return ExitTransition.None
         val scheme = MaterialTheme.motionScheme
         return remember(scheme) {
             slideOutVertically(
-                animationSpec = scheme.fastSpatialSpec(),
+                animationSpec = scheme.defaultSpatialSpec(),
                 targetOffsetY = { -it },
-            ) + fadeOut(animationSpec = scheme.fastEffectsSpec())
+            ) + fadeOut(animationSpec = scheme.defaultEffectsSpec())
+        }
+    }
+
+    /**
+     * Per-item entrance for search results: a short slide-up + fade, staggered by list
+     * index (30 ms per row, capped at 8 so long lists do not crawl). Deliberately a tween
+     * rather than the scheme springs — a spring cannot express a per-item delay, and the
+     * stagger is the whole point (rows land in sequence instead of all at once).
+     */
+    @Composable
+    fun searchResultEnter(index: Int): EnterTransition {
+        if (LocalReducedMotion.current) return EnterTransition.None
+        val delay = index.coerceAtMost(8) * 30
+        return remember(delay) {
+            slideInVertically(
+                animationSpec = tween(durationMillis = 220, delayMillis = delay, easing = FastOutSlowInEasing),
+                initialOffsetY = { it / 4 },
+            ) + fadeIn(animationSpec = tween(durationMillis = 180, delayMillis = delay))
         }
     }
 
@@ -612,25 +693,17 @@ fun rememberSharedElementTitleBoundsTransform(): BoundsTransform {
 }
 
 /**
- * Scales the modifier down while pressed, with the scheme's fast-spatial spring release.
- * Pass the same [interactionSource] the clickable uses so press state and ripple stay in sync.
- * Uses [androidx.compose.ui.composed] so this stays a plain (non-@Composable) Modifier
- * extension that can be imported anywhere.
+ * Rotation for an expand/collapse chevron (0° collapsed → 180° expanded), driven by the
+ * scheme's default effects spring. Centralizes three duplicated inline animations; under
+ * reduced motion the InstantMotionScheme spec (tween(0)) snaps it instantly.
  */
-fun Modifier.scaleOnPress(
-    interactionSource: MutableInteractionSource,
-    pressedScale: Float = 0.96f,
-    label: String = "scaleOnPress",
-): Modifier = composed {
-    if (LocalReducedMotion.current) {
-        this
-    } else {
-        val isPressed by interactionSource.collectIsPressedAsState()
-        val scale by animateFloatAsState(
-            targetValue = if (isPressed) pressedScale else 1f,
-            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-            label = label,
-        )
-        Modifier.scale(scale)
-    }
+@Composable
+fun rememberChevronRotation(expanded: Boolean, label: String = "chevronRotation"): Float {
+    val spec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spec,
+        label = label,
+    )
+    return rotation
 }

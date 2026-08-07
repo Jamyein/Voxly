@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,7 @@ import com.voxly.R
 import com.voxly.core.util.Constants
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.AlbumCoverDecodeSize
+import com.voxly.presentation.components.CoverTransitionBridge
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
@@ -98,6 +100,15 @@ fun AlbumDetailScreen(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
+    // 离开详情页（pop 回网格后）清理桥条目——瓦片在过渡期间早已读走，此处清除避免长持位图。
+    DisposableEffect(initialCoverPath) {
+        onDispose {
+            if (!initialCoverPath.isNullOrBlank()) {
+                CoverTransitionBridge.clear(initialCoverPath)
+            }
+        }
+    }
+
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val dominantColor by viewModel.dominantColor.collectAsStateWithLifecycle()
     val albumNameState = state.albumName
@@ -265,7 +276,15 @@ fun AlbumDetailScreen(
                                 // The shared memory cache already hands back the list page's decoded
                                 // bitmap on the first frame — a crossfade on top of the shared-element
                                 // bounds morph is just a second simultaneous animation (frame cost).
-                                crossfade = false
+                                crossfade = false,
+                                // 封面连续性桥：pop 回网格时瓦片同步读回这张 Painter（瓦片按
+                                // coverFile.path 读取，initialCoverPath 即 NavKey 携带的瓦片路径），
+                                // 消除 overlay 首帧的异步占位层闪烁。
+                                onSuccess = { result ->
+                                    if (!initialCoverPath.isNullOrBlank()) {
+                                        CoverTransitionBridge.publish(initialCoverPath, result.painter)
+                                    }
+                                }
                             )
                         }
 

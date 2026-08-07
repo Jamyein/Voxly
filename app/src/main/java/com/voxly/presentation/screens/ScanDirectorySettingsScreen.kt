@@ -4,6 +4,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
+import androidx.compose.foundation.style.rememberUpdatedStyleState
+import androidx.compose.foundation.style.styleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,7 +69,7 @@ import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.rememberRoleAccent
 import com.voxly.presentation.icons.AppIcon
-import com.voxly.presentation.theme.scaleOnPress
+import com.voxly.presentation.theme.VoxlyStyles
 import com.voxly.presentation.viewmodel.DirectoryManagementViewModel
 
 // Layout constants
@@ -452,16 +455,19 @@ private fun EmptyDirectoriesState(
     }
 }
 
+@OptIn(ExperimentalFoundationStyleApi::class)
 @Composable
 private fun RebuildDatabaseRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    // Press scale feedback is owned by VoxlyStyles.pressFeedbackStyle (Style-driven, layout/draw phase).
+    val styleState = rememberUpdatedStyleState(interactionSource)
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .scaleOnPress(interactionSource, label = "rebuildDatabaseRow"),
+            .styleable(styleState, VoxlyStyles.pressFeedbackStyle),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer

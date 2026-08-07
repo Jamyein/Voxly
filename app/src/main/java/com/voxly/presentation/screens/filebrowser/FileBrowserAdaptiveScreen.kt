@@ -273,7 +273,7 @@ fun FileBrowserAdaptiveScreen(
             listState = listState,
             currentSortOption = currentSortOption,
             onSortOptionChange = { settingsViewModel.setFileBrowserSortOption(it.name) },
-            onShowSearchSheet = { showSearchSheet = true },
+            onShowSearchSheet = { showSearchSheet = !showSearchSheet },
             searchActive = showSearchSheet,
             onSearchDismiss = { showSearchSheet = false },
             onSearchFileClick = { audioFile ->

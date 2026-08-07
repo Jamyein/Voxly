@@ -2,10 +2,17 @@
 
 package com.voxly.presentation.theme
 
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.SharedTransitionScope.OverlayClip
+import androidx.compose.animation.SharedTransitionScope.SharedContentState
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Matrix
@@ -15,6 +22,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
@@ -25,16 +33,20 @@ import androidx.graphics.shapes.toPath
  * 封面形状渐变（Cookie9Sided 多边形 → 圆角方形）。
  *
  * 共享过渡的 bounds 动画只插值位置/尺寸，不插值 clip 形状；overlay 渲染的是目标端内容的
- * 实时快照（每帧重录 GraphicsLayer），因此给目标端的 clip 一个随过渡进度变化的形状，
- * overlay 就会实时显示形状渐变（见 CoverShapeMorph 的实现说明）。
+ * 实时快照（每帧重录 GraphicsLayer），因此需要给共享元素一个随过渡进度变化的裁剪形状。
  *
- * 本文件提供两端共用的 Morph 形状：
- * - **源端（歌曲行）**：progress = 0 → 与 `MaterialShapes.Cookie9Sided` 完全一致；
- * - **目标端（元数据编辑器）**：progress = 1 → 圆角方形（圆角 ≈ `MaterialTheme.shapes.extraLarge`
- *   28dp 在 ~340dp 封面上的观感），作为编辑器的稳态形状。
+ * 本文件用 compose-animation 的 [OverlayClip]（`sharedElement`/`sharedBounds` 的
+ * `clipInOverlayDuringTransition` 参数）实现：框架在 overlay draw 阶段**逐帧**调用
+ * `getClipPath`，并传入当前动画中的 [Rect] bounds（SharedContentNode.draw → drawInOverlay）。
+ * 因此裁剪天然帧精确，且只在真实共享过渡期间生效——无过渡时 overlay 不存在，本地渲染走各自
+ * 的 settled clip，tab 切换/冷启动不会集体形变（零门控，按构造安全）。
  *
- * 形状坐标空间：两端多边形都 normalize 到 (0,0)-(1,1) 单位方块，`createOutline` 时按组件
- * 尺寸缩放并居中（与 M3 `RoundedPolygon.toShape()` 相同手法）。
+ * 两端共用同一 [Morph] 与同一进度约定：progress=0 → Cookie9Sided（行端稳态），progress=1 →
+ * 圆角方形（编辑器稳态）。`settled` 参数 = 本端稳态进度；过渡期间
+ * `targetValueByState = { if (Visible) settled else 1f - settled }`。pop 重入时列表行 transition
+ * 从 NotVisible 启动 → animateFloat 初值 = 对端形状（= 编辑器稳态圆角方形），首帧即连续；
+ * 随后与 bounds 同一 spring（defaultSpatialSpec）帧同步渐变回本端。predictive-back 取消时
+ * 过渡反向，形状自动跟随。
  */
 
 /** 源端多边形：M3 Expressive 的 Cookie9Sided（normalized 单位空间）。 */
@@ -54,20 +66,14 @@ private val RoundedSquarePolygon = RoundedPolygon.rectangle(
 ).normalized()
 
 /**
- * 返回随 [progress] 从 Cookie9Sided（0f）渐变到圆角方形（1f）的 [Shape]。
- *
- * [Morph] 在构造时一次性完成特征匹配（featureMapper，开销集中在构造），之后每帧
- * `toPath(progress)` 只把 ~30-50 条 cubic 写出 Path，微秒级，足以支撑过渡期间逐帧重建。
+ * 封面形状渐变的稳态终点 —— 圆角方形（编辑器详情封面、占位等无过渡场景使用）。
+ * 即 [Morph] 在 progress=1 处的形状，与过渡终点几何完全一致。
  */
 @Composable
-fun rememberCoverMorphShape(progress: Float): Shape {
+fun rememberSettledCoverShape(): Shape {
     val morph = remember { Morph(CookiePolygon, RoundedSquarePolygon) }
-    return remember(morph, progress) { MorphShape(morph, progress) }
+    return remember(morph) { MorphShape(morph, 1f) }
 }
-
-/** 封面形状渐变的稳态终点 —— 圆角方形（编辑器详情封面、占位等无过渡场景使用）。 */
-@Composable
-fun rememberSettledCoverShape(): Shape = rememberCoverMorphShape(1f)
 
 private class MorphShape(
     private val morph: Morph,
@@ -83,5 +89,112 @@ private class MorphShape(
         path.transform(scaleMatrix)
         path.translate(size.center - path.getBounds().center)
         return Outline.Generic(path)
+    }
+}
+
+/**
+ * 封面形状渐变的 overlay 裁剪，传给 `sharedElement(clipInOverlayDuringTransition = ...)`。
+ *
+ * 用法（两端相同，仅 [settled] 不同）：
+ * - 行端（Cookie 稳态）：`settled = 0f`
+ * - 编辑器端（圆角方形稳态）：`settled = 1f`
+ *
+ * 本地（非过渡）渲染请各自保留 `Modifier.clip(本端稳态形状)`，并放在 `sharedElement` 的
+ * **外层**（modifier 链中在 sharedElement 之前）——本地裁剪不进 overlay 录制，overlay 由
+ * 本 clip 独立裁剪，两者互不干扰（若放在内层，会与 morph 求交削掉过渡形状）。
+ */
+@Composable
+fun rememberCoverMorphOverlayClip(
+    transition: Transition<EnterExitState>,
+    settled: Float,
+): OverlayClip {
+    val morph = remember { Morph(CookiePolygon, RoundedSquarePolygon) }
+    return rememberMorphOverlayClip(
+        transition = transition,
+        settled = settled,
+        target = 1f - settled,
+        label = "coverMorphOverlayClip",
+    ) { progress, bounds, _, path ->
+        morph.toPath(progress, path)
+        path.transform(android.graphics.Matrix().apply { setScale(bounds.width, bounds.height) })
+        val b = android.graphics.RectF()
+        path.computeBounds(b, true)
+        path.offset(
+            bounds.left + (bounds.width - b.width()) / 2f - b.left,
+            bounds.top + (bounds.height - b.height()) / 2f - b.top,
+        )
+    }
+}
+
+/**
+ * 圆角矩形 corner 半径渐变的 overlay 裁剪（专辑网格 12dp ↔ 详情 28dp，`sharedElement` 的
+ * `clipInOverlayDuringTransition` 参数）。[bounds] 已是 overlay 坐标系（含 topLeft 偏移），
+ * 圆角半径用 [Density] 把 dp 进度换算成 px。
+ *
+ * @param settledCornerDp 本端稳态圆角（dp）
+ * @param targetCornerDp  对端圆角（dp）
+ */
+@Composable
+fun rememberCornerMorphOverlayClip(
+    transition: Transition<EnterExitState>,
+    settledCornerDp: Float,
+    targetCornerDp: Float,
+): OverlayClip {
+    return rememberMorphOverlayClip(
+        transition = transition,
+        settled = settledCornerDp,
+        target = targetCornerDp,
+        label = "cornerMorphOverlayClip",
+    ) { progress, bounds, density, path ->
+        val cornerPx = with(density) { progress.dp.toPx() }
+        path.rewind()
+        path.addRoundRect(
+            android.graphics.RectF(
+                bounds.left, bounds.top, bounds.right, bounds.bottom
+            ),
+            cornerPx,
+            cornerPx,
+            android.graphics.Path.Direction.CW,
+        )
+    }
+}
+
+/**
+ * 通用 overlay 形状渐变裁剪实现：帧精确（框架逐帧调用 getClipPath 并传入当前动画 bounds）、
+ * 零分配（复用同一 [android.graphics.Path]，[pathWriter] 原地重写——框架文档明确建议复用 Path）、
+ * 仅在真实共享过渡期间生效（overlay 只存在于过渡中）。
+ *
+ * [pathWriter] 必须把形状写入 [android.graphics.Path]，且最终位于 overlay 坐标系
+ * （lookaheadScopeCoordinates 空间，含 bounds.topLeft 偏移）。
+ */
+@Composable
+private fun rememberMorphOverlayClip(
+    transition: Transition<EnterExitState>,
+    settled: Float,
+    target: Float,
+    label: String,
+    pathWriter: (progress: Float, bounds: Rect, density: Density, path: android.graphics.Path) -> Unit,
+): OverlayClip {
+    // animateFloat 的 remember 键是 (initialValue, targetValue, spec, converter, label)，不包含
+    // transitionSpec/targetValueByState lambda 身份 → 返回的 State 跨重组稳定，可安全捕获。
+    val progress = transition.animateFloat(
+        transitionSpec = { MaterialTheme.motionScheme.defaultSpatialSpec() },
+        label = label,
+        targetValueByState = { if (it == EnterExitState.Visible) settled else target },
+    )
+    val androidPath = remember { android.graphics.Path() }
+    val composePath = remember { androidPath.asComposePath() }
+    return remember {
+        object : OverlayClip {
+            override fun getClipPath(
+                sharedContentState: SharedContentState,
+                bounds: Rect,
+                layoutDirection: LayoutDirection,
+                density: Density,
+            ): Path {
+                pathWriter(progress.value, bounds, density, androidPath)
+                return composePath
+            }
+        }
     }
 }

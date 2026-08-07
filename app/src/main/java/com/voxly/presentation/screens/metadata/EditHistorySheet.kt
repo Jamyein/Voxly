@@ -1,9 +1,6 @@
 package com.voxly.presentation.screens.metadata
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import com.voxly.R
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.domain.repository.RecentEdit
+import com.voxly.presentation.theme.ExpressiveAnimations
+import com.voxly.presentation.theme.rememberChevronRotation
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -168,11 +167,7 @@ private fun EditHistoryItem(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                val chevronRotation by animateFloatAsState(
-                    targetValue = if (isExpanded) 180f else 0f,
-                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                    label = "editHistoryChevron"
-                )
+                val chevronRotation = rememberChevronRotation(isExpanded, label = "editHistoryChevron")
                 Icon(
                     imageVector = Icons.Default.ExpandMore,
                     contentDescription = null,
@@ -183,12 +178,8 @@ private fun EditHistoryItem(
 
             AnimatedVisibility(
                 visible = isExpanded,
-                enter = expandVertically(
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                ),
-                exit = shrinkVertically(
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                )
+                enter = ExpressiveAnimations.sectionExpandEnter(),
+                exit = ExpressiveAnimations.sectionExpandExit()
             ) {
                 Column(modifier = Modifier.padding(top = 12.dp)) {
                     changedFields.forEach { (field, pair) ->

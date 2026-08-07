@@ -4,7 +4,6 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +48,7 @@ import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import com.voxly.presentation.components.navBarsBottomInset
+import com.voxly.presentation.theme.ExpressiveAnimations
 import com.voxly.presentation.viewmodel.ArtistDetailViewModel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -133,9 +133,8 @@ fun ArtistDetailScreen(
                     title = {
                         AnimatedVisibility(
                             visible = showTitle,
-                            enter = fadeIn(
-                                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()
-                            )
+                            enter = ExpressiveAnimations.topBarTitleEnter(),
+                            exit = ExpressiveAnimations.topBarTitleExit()
                         ) {
                             Text(
                                 text = artistNameState,
