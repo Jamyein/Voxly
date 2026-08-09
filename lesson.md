@@ -448,3 +448,19 @@
 ## 91. 库 API 勘察方法：解压 sources.jar 看 Kotlin 接口，llvm-nm 看 native 导出符号
 - 判断 Kyant0/taglib 是否有原子 save API：从 gradle 缓存拿 sources.jar 解压读 TagLib.kt（只见 6 个 JNI 方法），再用 NDK 的 llvm-nm -D 看 libtaglib.so 导出（`Java_com_kyant_taglib_TagLib_savePropertyMap` 等 6 个，确认无 saveToFile/saveAs）。两者交叉验证了"只有 FD 原地写"。
 - Rule: 判断一个 JNI 库的能力边界，两步走：sources.jar 看公开 Kotlin API；`llvm-nm -D --defined-only libxxx.so | grep Java_` 看 native 侧真实导出（比 javap 更底层，能发现 Kotlin 未包装的 C++ 能力）。lesson #1 已教过用 llvm-nm 验证 JNI 符号，这里复用同一工具做能力勘察。
+
+## 92. 删构造器参数前必须查**变量名**的使用次数，不是**类型名**——同包类型只在声明处出现一次
+- 批 1 清理死注入时，`DirectoryScanStrategy` 误删了 `fileProcessor` 参数：dead-code 脚本和人工 grep 都查的是**类型名** `FileProcessor`（×1，仅声明处；同包类型无 import 行），而方法体里 `fileProcessor.scanFilesInParallel(...)` 用**变量名**（小写）在 129 行真实使用——编译立刻报 Unresolved reference。lesson #12 说的是"删 import 前 grep 剩余使用"，这次是其变量/类型双名陷阱：**类型名出现次数 ≠ 变量名出现次数**（类型名只在 import + 参数声明出现，变量名在每个调用点出现）。
+- Rule: 判定构造器参数/成员是否可删，grep 的目标永远是**参数变量名**（`grep -ow fileProcessor file`），不是它的类型名；同包未 import 的类型尤其容易造成"只有声明一次"的假象。删除后编译前，对每个被删符号做一次 `grep -ow <变量名>` 全仓复核（本批用 `check()` 函数对 12 个文件逐一验证，零残留后才编译）。
+
+## 93. `sed -i '38d;40d'` 多地址按**原始输入行号**匹配——删重复 import 误伤相邻行
+- 删 `MP3TagNavHost.kt` 的重复 import 时用 `sed -i '38d;40d'` 想删"第 38 行 background 重复 + 第 41 行 fillMaxSize 重复"：sed 单次调用里两个地址都按原始行号解析，`40d` 删掉的是 fillMaxHeight（在用），fillMaxSize 重复（原 41 行）却留在文件里——一次误删 + 一次漏删，且 fillMaxHeight 的缺失只在编译期暴露。
+- Rule: 用 sed 删多行时**先 `grep -n` 把行号+内容一起列出来核对**，或直接用内容匹配删除（`sed -i '/^import androidx.compose.foundation.layout.fillMaxSize$/d'`——重复行内容相同删掉即正确）；同一 sed 调用里绝不要混用"删除 A 行后再数第 B 行"的假设。删除 import 这类内容高度相似的行，内容匹配比行号安全。
+
+## 94. edit 工具多块调用：任一 oldText 失配时**无法假设其他块已应用**——成功消息条数不可靠，必须逐块 grep 复核
+- 批 2 给 CrashReporter 加 CRASH_PREFIX 常量时用了"常量 + 三函数大块"两个 edits 的调用：工具报 "Could not find edits[1]"，当时误以为 edits[0]（常量）已应用；编译期 `Unresolved reference 'CRASH_PREFIX'` 才暴露常量根本没加。而另一个文件（TagWriteManager）同样的"两 edits 一失配"调用中 edits[0] 却已应用——工具对失配的处理（中止并回滚 vs 继续应用已成功的）行为不一致。
+- Rule: 一次 edit 调用含多个 edits 时，若返回任何失配错误，**必须对这次调用的每一个目标改动单独 grep 验证**（本批修复后统一跑 `grep -ow <每个新符号>` 全仓复核），不能凭"其他块没报错"推断已应用；编译报 Unresolved 时先查是否属"上次 edit 未真正落地"。这也再次印证 lesson #62：edit 反复失配/行为不确定时，直接换字节安全脚本（python 显式 utf-8 + index 锚定）并验证产物。
+
+## 95. "屏幕参数过多"审查必须先看调用点：VM 参数可能是**有意的共享实例透传**，内移 hiltViewModel() 会破坏状态共享
+- 批 4 想给 `DirectoryContentAdaptiveScreen`(21 参)/`FileBrowserAdaptiveScreen`(20 参) 做"参数减法"（把 `viewModel: X = hiltViewModel()` 默认参数改为函数体内声明），编译前查调用点发现：`MP3TagNavHost` 调用时**显式传入共享实例**（`libraryViewModel`/`libraryScanViewModel` 等，跨导航场景持有同一 VM）。若按原方案内移，体内 `hiltViewModel()` 会解析到**当前 NavBackStackEntry 作用域的新实例**——与调用点意图的共享实例分叉，状态丢失/重复初始化（lesson #2 同族：VM 从 nav entry 传，不要默认 hiltViewModel）。`sharedTransitionScope`/`animatedVisibilityScope` 同理：47 个调用点显式传参是全项目惯例，收敛为 CompositionLocal 是大行为面改动。
+- Rule: 审查"参数太多"时，删/内移任何参数前**先 grep 调用点是否显式传值**——显式传值 = 该参数承载跨调用方的状态共享意图，签名长度是接口设计的一部分（Compose 官方组件如 Scaffold 也是 10+ 参数）。签名瘦身建议在调用点确认前不可信；对共享过渡/VM 注入这类 lesson 高危区（#2/#29/#46/#62），宁可不改也不为"看起来更简洁"引入回归。
