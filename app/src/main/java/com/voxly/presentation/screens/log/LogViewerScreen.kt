@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.R
 import com.voxly.presentation.components.TopBarTheme
+import com.voxly.presentation.components.VoxlyConfirmDialog
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.libraryContentPadding
@@ -238,52 +239,34 @@ fun LogViewerScreen(
     }
 
     if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            shape = MaterialTheme.shapes.medium,
-            title = { Text(stringResource(R.string.log_viewer_delete)) },
-            text = { Text(stringResource(R.string.log_viewer_delete_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    uiState.selectedLogFile?.let { viewModel.deleteLogFile(it) }
-                    showDeleteDialog = false
-                }) {
-                    Text(stringResource(R.string.dialog_ok))
-                }
+        VoxlyConfirmDialog(
+            title = stringResource(R.string.log_viewer_delete),
+            message = stringResource(R.string.log_viewer_delete_confirm),
+            confirmLabel = stringResource(R.string.dialog_ok),
+            onConfirm = {
+                uiState.selectedLogFile?.let { viewModel.deleteLogFile(it) }
+                showDeleteDialog = false
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(R.string.dialog_cancel))
-                }
-            }
+            onDismiss = { showDeleteDialog = false }
         )
     }
 
     if (showCleanupDialog) {
-        AlertDialog(
-            onDismissRequest = { showCleanupDialog = false },
-            shape = MaterialTheme.shapes.medium,
-            title = { Text(stringResource(R.string.settings_logging_cleanup)) },
-            text = { Text(stringResource(R.string.log_viewer_cleanup_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showCleanupDialog = false
-                    viewModel.clearAllLogs { count ->
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.settings_logging_cleanup_complete, count),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }) {
-                    Text(stringResource(R.string.dialog_ok))
+        VoxlyConfirmDialog(
+            title = stringResource(R.string.settings_logging_cleanup),
+            message = stringResource(R.string.log_viewer_cleanup_confirm),
+            confirmLabel = stringResource(R.string.dialog_ok),
+            onConfirm = {
+                showCleanupDialog = false
+                viewModel.clearAllLogs { count ->
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.settings_logging_cleanup_complete, count),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showCleanupDialog = false }) {
-                    Text(stringResource(R.string.dialog_cancel))
-                }
-            }
+            onDismiss = { showCleanupDialog = false }
         )
     }
 }

@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.voxly.R
 import com.voxly.domain.model.AudioFile
@@ -549,6 +550,82 @@ private fun <T> SettingsDropdownTrailing(
  * @param sharedElementKey Optional key for shared element transition (Container Transform).
  *                         When provided, the row will participate in shared element animations.
  */
+/**
+ * Shared morphing shared-element cover block of the standard & compact audio
+ * rows: Cookie shape morph in overlay (OverlayClip), AlbumArtImage, role
+ * gradient placeholder and the cover-transition-bridge overlay.
+ * Extracted from AudioFileStandardRow / AudioFileStandardRowCompact (identical
+ * ~40-line blocks).
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
+@Composable
+private fun AudioFileRowCover(
+    audioFile: AudioFile,
+    roleAccent: RoleAccent,
+    coverSize: Dp,
+    sharedElementKey: String?,
+    sharedTransitionScope: SharedTransitionScope?,
+    animatedVisibilityScope: AnimatedVisibilityScope?
+) {
+    val albumArtKey = sharedElementKey ?: createAlbumArtSharedElementKey(audioFile.path)
+    // 形状渐变只发生在 overlay：`clipInOverlayDuringTransition`（OverlayClip）让框架在过渡
+    // 期间逐帧裁剪——pop 重入时 transition 初值 = 对端形状（圆角方形），首帧即连续、零门控；
+    // tab 切换无 overlay，本地渲染恒为稳态 Cookie。clip 放 sharedElement 外层（不进 overlay
+    // 录制），避免与 OverlayClip 的 morph 求交削形。
+    val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
+    val settledCookieShape = MaterialShapes.Cookie9Sided.toShape()
+    val outerModifier = if (canUseSharedTransition) {
+        val coverSharedState = with(sharedTransitionScope) { rememberSharedContentState(key = albumArtKey) }
+        val morphClip = rememberCoverMorphOverlayClip(animatedVisibilityScope.transition, settled = 0f)
+        with(sharedTransitionScope) {
+            Modifier
+                .size(coverSize)
+                .clip(settledCookieShape)
+                .sharedElement(
+                    coverSharedState,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    clipInOverlayDuringTransition = morphClip
+                )
+        }
+    } else {
+        Modifier
+            .size(coverSize)
+            .clip(settledCookieShape)
+    }
+    Box(
+        modifier = outerModifier,
+        contentAlignment = Alignment.Center
+    ) {
+        AlbumArtImage(
+            filePath = audioFile.path,
+            albumId = audioFile.mediaStoreAlbumId,
+            contentDescription = null,
+            size = coverSize,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(roleAccentGradient(roleAccent.accent)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(appIconPainter(AppIcon.MusicNote), null, tint = roleAccent.onAccent, modifier = Modifier.size(IconSizeLarge))
+            }
+        }
+        // 封面连续性桥：pop 时读编辑器发布的那张 Painter（像素级同一、原生解码尺寸），盖住
+        // 行侧异步重加载的占位层——overlay 首帧即编辑器封面，接管零闪烁。编辑器销毁后桥
+        // 自动清空，回落常态渲染。
+        CoverTransitionBridge.coverByPath[audioFile.path]?.let { painter ->
+            Image(
+                painter = painter,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
 fun AudioFileStandardRow(
@@ -598,63 +675,14 @@ fun AudioFileStandardRow(
         }
     },
     leadingContent = {
-        val albumArtKey = sharedElementKey ?: createAlbumArtSharedElementKey(audioFile.path)
-        // 形状渐变只发生在 overlay：`clipInOverlayDuringTransition`（OverlayClip）让框架在过渡
-        // 期间逐帧裁剪——pop 重入时 transition 初值 = 对端形状（圆角方形），首帧即连续、零门控；
-        // tab 切换无 overlay，本地渲染恒为稳态 Cookie。clip 放 sharedElement 外层（不进 overlay
-        // 录制），避免与 OverlayClip 的 morph 求交削形。
-        val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
-        val settledCookieShape = MaterialShapes.Cookie9Sided.toShape()
-        val outerModifier = if (canUseSharedTransition) {
-            val coverSharedState = with(sharedTransitionScope) { rememberSharedContentState(key = albumArtKey) }
-            val morphClip = rememberCoverMorphOverlayClip(animatedVisibilityScope.transition, settled = 0f)
-            with(sharedTransitionScope) {
-                Modifier
-                    .size(coverSize)
-                    .clip(settledCookieShape)
-                    .sharedElement(
-                        coverSharedState,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        clipInOverlayDuringTransition = morphClip
-                    )
-            }
-        } else {
-            Modifier
-                .size(coverSize)
-                .clip(settledCookieShape)
-        }
-        Box(
-            modifier = outerModifier,
-            contentAlignment = Alignment.Center
-        ) {
-            AlbumArtImage(
-                filePath = audioFile.path,
-                albumId = audioFile.mediaStoreAlbumId,
-                contentDescription = null,
-                size = coverSize,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(roleAccentGradient(roleAccent.accent)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(appIconPainter(AppIcon.MusicNote), null, tint = roleAccent.onAccent, modifier = Modifier.size(IconSizeLarge))
-                }
-            }
-            // 封面连续性桥：pop 时读编辑器发布的那张 Painter（像素级同一、原生解码尺寸），盖住
-            // 行侧异步重加载的占位层——overlay 首帧即编辑器封面，接管零闪烁。编辑器销毁后桥
-            // 自动清空，回落常态渲染。
-            CoverTransitionBridge.coverByPath[audioFile.path]?.let { painter ->
-                Image(
-                    painter = painter,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            }
-        }
+        AudioFileRowCover(
+            audioFile = audioFile,
+            roleAccent = roleAccent,
+            coverSize = coverSize,
+            sharedElementKey = sharedElementKey,
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope
+        )
     },
     trailingContent = {
         if (isSelected) Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(IconPadding))
@@ -875,59 +903,14 @@ fun AudioFileStandardRowCompact(
         }
     },
     leadingContent = {
-        val albumArtKey = sharedElementKey ?: createAlbumArtSharedElementKey(audioFile.path)
-        // 形状渐变只发生在 overlay（紧凑行，同标准行）：OverlayClip 逐帧裁剪，pop 重入首帧即
-        // 对端圆角方形，零门控；本地渲染恒为稳态 Cookie（clip 在 sharedElement 外层）。
-        val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
-        val settledCookieShape = MaterialShapes.Cookie9Sided.toShape()
-        val outerModifier = if (canUseSharedTransition) {
-            val coverSharedState = with(sharedTransitionScope) { rememberSharedContentState(key = albumArtKey) }
-            val morphClip = rememberCoverMorphOverlayClip(animatedVisibilityScope.transition, settled = 0f)
-            with(sharedTransitionScope) {
-                Modifier
-                    .size(coverSize)
-                    .clip(settledCookieShape)
-                    .sharedElement(
-                        coverSharedState,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        clipInOverlayDuringTransition = morphClip
-                    )
-            }
-        } else {
-            Modifier
-                .size(coverSize)
-                .clip(settledCookieShape)
-        }
-            Box(
-                modifier = outerModifier,
-                contentAlignment = Alignment.Center
-            ) {
-                    AlbumArtImage(
-                        filePath = audioFile.path,
-                        albumId = audioFile.mediaStoreAlbumId,
-                        contentDescription = null,
-                        size = coverSize,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(roleAccentGradient(roleAccent.accent)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.MusicNote, null, tint = roleAccent.onAccent, modifier = Modifier.size(IconSizeLarge))
-                        }
-                    }
-                    // 封面连续性桥（紧凑行，同标准行）：pop 时同步读编辑器封面 Painter，盖住占位层。
-                    CoverTransitionBridge.coverByPath[audioFile.path]?.let { painter ->
-                        Image(
-                            painter = painter,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-            }
+        AudioFileRowCover(
+            audioFile = audioFile,
+            roleAccent = roleAccent,
+            coverSize = coverSize,
+            sharedElementKey = sharedElementKey,
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope
+        )
     },
     trailingContent = {
         if (isSelected) {

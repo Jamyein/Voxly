@@ -65,6 +65,7 @@ import com.voxly.domain.usecase.RebuildDatabaseState
 import com.voxly.presentation.components.SettingsRow
 import com.voxly.presentation.components.SettingsSection
 import com.voxly.presentation.components.TopBarTheme
+import com.voxly.presentation.components.VoxlyConfirmDialog
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.rememberRoleAccent
@@ -161,25 +162,15 @@ fun ScanDirectorySettingsScreen(
     }
 
     if (showConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showConfirmDialog = false },
-            title = { Text(stringResource(R.string.rebuild_database_title)) },
-            text = { Text(stringResource(R.string.rebuild_database_confirm_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showConfirmDialog = false
-                        viewModel.rebuildDatabase()
-                    }
-                ) {
-                    Text(stringResource(R.string.rebuild_confirm))
-                }
+        VoxlyConfirmDialog(
+            title = stringResource(R.string.rebuild_database_title),
+            message = stringResource(R.string.rebuild_database_confirm_message),
+            confirmLabel = stringResource(R.string.rebuild_confirm),
+            onConfirm = {
+                showConfirmDialog = false
+                viewModel.rebuildDatabase()
             },
-            dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+            onDismiss = { showConfirmDialog = false }
         )
     }
 
