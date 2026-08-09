@@ -135,15 +135,15 @@ class OnlineMetadataViewModel @AssistedInject constructor(
             // 监听元数据源优先级设置变化，实时更新
             // 初始值由下方 first() + prepareAutoSearch 提供；drop(1) 只收后续变更，
             // 避免 debounce 窗口内旧值覆盖新值导致的排序回退
-            settingsDataStore.metadataSourcePriority
+            settingsDataStore.sourceConfigurations
                 .drop(1)
-                .collect { priority ->
-                    metadataSourcePriority = priority
+                .collect { configs ->
+                    metadataSourcePriority = configs.metadata.priority()
                 }
         }
         viewModelScope.launch {
             // 初始化时获取元数据源优先级设置
-            metadataSourcePriority = settingsDataStore.metadataSourcePriority.first()
+            metadataSourcePriority = settingsDataStore.sourceConfigurations.first().metadata.priority()
             // 获取后再执行自动搜索，确保优先级设置已加载
             prepareAutoSearch()
         }

@@ -458,10 +458,10 @@ fun SettingsScreen(
             searchLimitOptions = searchLimitOptions,
             onDismiss = { showSearchLimitsDialog = false },
             onGlobalLimitChange = { viewModel.setOnlineSearchLimit(it) },
-            onMusicBrainzLimitChange = { viewModel.setOnlineSearchLimitMusicBrainz(it) },
-            onItunesLimitChange = { viewModel.setOnlineSearchLimitITunes(it) },
-            onNeteaseLimitChange = { viewModel.setOnlineSearchLimitNetease(it) },
-            onQQMusicLimitChange = { viewModel.setOnlineSearchLimitQQMusic(it) }
+            onMusicBrainzLimitChange = { viewModel.setSourceLimit("musicbrainz", it) },
+            onItunesLimitChange = { viewModel.setSourceLimit("itunes", it) },
+            onNeteaseLimitChange = { viewModel.setSourceLimit("netease", it) },
+            onQQMusicLimitChange = { viewModel.setSourceLimit("qq_music", it) }
         )
     }
 }

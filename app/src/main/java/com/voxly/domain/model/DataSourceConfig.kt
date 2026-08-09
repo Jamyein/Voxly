@@ -76,6 +76,16 @@ data class SourceTypeConfig(
         }
         return copy(sources = reordered)
     }
+
+    /** Whether a source is enabled (defaults to enabled when absent). */
+    fun isSourceEnabled(sourceId: String): Boolean = getSource(sourceId)?.enabled ?: true
+
+    /** Source ids ordered by their priority/order index. */
+    fun priority(): List<String> = sources.sortedBy { it.order }.map { it.sourceId }
+
+    /** Per-source search limit, falling back to the global default when unset. */
+    fun searchLimitFor(sourceId: String, globalLimit: Int): Int =
+        getSource(sourceId)?.searchLimit?.takeIf { it > 0 } ?: globalLimit
 }
 
 /**

@@ -10,7 +10,6 @@ import com.voxly.data.remote.musicbrainz.MusicBrainzMetadataRepository
 import com.voxly.data.remote.itunes.ItunesMetadataRepository
 import com.voxly.data.remote.netease.NetEaseMetadataRepository
 import com.voxly.data.remote.qqmusic.QQMusicMetadataRepository
-import com.voxly.domain.model.DataSourceConfig
 import com.voxly.domain.repository.OnlineMetadataRepository
 import com.voxly.domain.repository.OnlineRelease
 import com.voxly.domain.repository.OnlineReleaseDetails
@@ -68,38 +67,26 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
         settingsDataStore.sourceConfigurations,
         settingsDataStore.onlineSearchLimit
     ) { configs, globalLimit ->
-        val metadataSources = configs.metadata.sources
-        val coverSources = configs.cover.sources
+        val metadataConfigs = configs.metadata
+        val coverConfigs = configs.cover
         OnlineSourceSettings(
-            enableMusicBrainz = metadataSources.enabled("musicbrainz"),
-            enableITunes = metadataSources.enabled("itunes"),
-            enableNetease = metadataSources.enabled("netease"),
-            enableQQMusic = metadataSources.enabled("qq_music"),
-            coverEnableMusicBrainz = coverSources.enabled("musicbrainz"),
-            coverEnableITunes = coverSources.enabled("itunes"),
-            coverEnableNetease = coverSources.enabled("netease"),
-            coverEnableQQMusic = coverSources.enabled("qq_music"),
+            enableMusicBrainz = metadataConfigs.isSourceEnabled("musicbrainz"),
+            enableITunes = metadataConfigs.isSourceEnabled("itunes"),
+            enableNetease = metadataConfigs.isSourceEnabled("netease"),
+            enableQQMusic = metadataConfigs.isSourceEnabled("qq_music"),
+            coverEnableMusicBrainz = coverConfigs.isSourceEnabled("musicbrainz"),
+            coverEnableITunes = coverConfigs.isSourceEnabled("itunes"),
+            coverEnableNetease = coverConfigs.isSourceEnabled("netease"),
+            coverEnableQQMusic = coverConfigs.isSourceEnabled("qq_music"),
             searchLimit = globalLimit,
-            searchLimitMusicBrainz = metadataSources.limit("musicbrainz", globalLimit),
-            searchLimitITunes = metadataSources.limit("itunes", globalLimit),
-            searchLimitNetease = metadataSources.limit("netease", globalLimit),
-            searchLimitQQMusic = metadataSources.limit("qq_music", globalLimit),
-            metadataPriority = metadataSources.priority(),
-            coverPriority = coverSources.priority()
+            searchLimitMusicBrainz = metadataConfigs.searchLimitFor("musicbrainz", globalLimit),
+            searchLimitITunes = metadataConfigs.searchLimitFor("itunes", globalLimit),
+            searchLimitNetease = metadataConfigs.searchLimitFor("netease", globalLimit),
+            searchLimitQQMusic = metadataConfigs.searchLimitFor("qq_music", globalLimit),
+            metadataPriority = metadataConfigs.priority(),
+            coverPriority = coverConfigs.priority()
         )
     }.stateIn(settingsScope, SharingStarted.Eagerly, OnlineSourceSettings.EMPTY)
-
-    /** Enabled state of a source from its typed config (default: enabled). */
-    private fun List<DataSourceConfig>.enabled(sourceId: String): Boolean =
-        find { it.sourceId == sourceId }?.enabled ?: true
-
-    /** Per-source search limit, falling back to the global default when unset. */
-    private fun List<DataSourceConfig>.limit(sourceId: String, globalLimit: Int): Int =
-        find { it.sourceId == sourceId }?.searchLimit?.takeIf { it > 0 } ?: globalLimit
-
-    /** Source ids ordered by their priority/order index. */
-    private fun List<DataSourceConfig>.priority(): List<String> =
-        sortedBy { it.order }.map { it.sourceId }
 
     /**
      * Data source preference for metadata lookup.

@@ -229,124 +229,6 @@ class SettingsDataStore @Inject constructor(
             normalizeOnlineSearchLimit(preferences[OnlineSearch.LIMIT] ?: 25)
         }
 
-    /**
-     * Per-source online search result limit preference flows.
-     */
-    val onlineSearchLimitMusicBrainz: Flow<Int> = context.settingsDataStore.data
-        .map { preferences ->
-            normalizeOnlineSearchLimit(preferences[OnlineSearch.LIMIT_MUSICBRAINZ] ?: 0)
-        }
-
-    val onlineSearchLimitITunes: Flow<Int> = context.settingsDataStore.data
-        .map { preferences ->
-            normalizeOnlineSearchLimit(preferences[OnlineSearch.LIMIT_ITUNES] ?: 0)
-        }
-
-    val onlineSearchLimitNetease: Flow<Int> = context.settingsDataStore.data
-        .map { preferences ->
-            normalizeOnlineSearchLimit(preferences[OnlineSearch.LIMIT_NETEASE] ?: 0)
-        }
-
-    val onlineSearchLimitQQMusic: Flow<Int> = context.settingsDataStore.data
-        .map { preferences ->
-            normalizeOnlineSearchLimit(preferences[OnlineSearch.LIMIT_QQ_MUSIC] ?: 0)
-        }
-
-    val sourceEnabledMusicBrainz: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[Source.ENABLED_MUSICBRAINZ] ?: true
-        }
-
-    val sourceEnabledITunes: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[Source.ENABLED_ITUNES] ?: true
-        }
-
-    val sourceEnabledNetease: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[Source.ENABLED_NETEASE] ?: true
-        }
-
-    val sourceEnabledQQMusic: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[Source.ENABLED_QQ_MUSIC] ?: true
-        }
-
-    val metadataSourceEnabledMusicBrainz: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[MetadataSource.ENABLED_MUSICBRAINZ] ?: true
-        }
-
-    val metadataSourceEnabledITunes: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[MetadataSource.ENABLED_ITUNES] ?: true
-        }
-
-    val metadataSourceEnabledNetease: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[MetadataSource.ENABLED_NETEASE] ?: true
-        }
-
-    val metadataSourceEnabledQQMusic: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[MetadataSource.ENABLED_QQ_MUSIC] ?: true
-        }
-
-    val lyricsSourceEnabledMusicBrainz: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[LyricsSource.ENABLED_MUSICBRAINZ] ?: true
-        }
-
-    val lyricsSourceEnabledITunes: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[LyricsSource.ENABLED_ITUNES] ?: true
-        }
-
-    val lyricsSourceEnabledNetease: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[LyricsSource.ENABLED_NETEASE] ?: true
-        }
-
-    val lyricsSourceEnabledQQMusic: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[LyricsSource.ENABLED_QQ_MUSIC] ?: true
-        }
-
-    val coverSourceEnabledMusicBrainz: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[CoverSource.ENABLED_MUSICBRAINZ] ?: true
-        }
-
-    val coverSourceEnabledITunes: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[CoverSource.ENABLED_ITUNES] ?: true
-        }
-
-    val coverSourceEnabledNetease: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[CoverSource.ENABLED_NETEASE] ?: true
-        }
-
-    val coverSourceEnabledQQMusic: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[CoverSource.ENABLED_QQ_MUSIC] ?: true
-        }
-
-    val metadataSourcePriority: Flow<List<String>> = context.settingsDataStore.data
-        .map { preferences ->
-            parsePriority(preferences[SourcePriority.METADATA], defaultSourcePriority())
-        }
-
-    val lyricsSourcePriority: Flow<List<String>> = context.settingsDataStore.data
-        .map { preferences ->
-            parsePriority(preferences[SourcePriority.LYRICS], lyricsDefaultSourcePriority())
-        }
-
-    val coverSourcePriority: Flow<List<String>> = context.settingsDataStore.data
-        .map { preferences ->
-            parsePriority(preferences[SourcePriority.COVER], defaultSourcePriority())
-        }
-
     val loggingEnabled: Flow<Boolean> = context.settingsDataStore.data
         .map { preferences ->
             preferences[Logging.ENABLED] ?: true
@@ -554,35 +436,6 @@ class SettingsDataStore @Inject constructor(
             val newConfig = current.updateConfig(updated)
             preferences[SourceConfig.CONFIGURATIONS] = json.encodeToString(newConfig)
 
-            // Sync to legacy preference keys for backward compatibility
-            // This ensures AggregatedOnlineMetadataRepository reads the correct enabled state
-            when (type) {
-                DataSourceType.METADATA -> {
-                    when (source.sourceId) {
-                        "musicbrainz" -> preferences[MetadataSource.ENABLED_MUSICBRAINZ] = source.enabled
-                        "itunes" -> preferences[MetadataSource.ENABLED_ITUNES] = source.enabled
-                        "netease" -> preferences[MetadataSource.ENABLED_NETEASE] = source.enabled
-                        "qq_music" -> preferences[MetadataSource.ENABLED_QQ_MUSIC] = source.enabled
-                    }
-                }
-                DataSourceType.LYRICS -> {
-                    when (source.sourceId) {
-                        "musicbrainz" -> preferences[LyricsSource.ENABLED_MUSICBRAINZ] = source.enabled
-                        "itunes" -> preferences[LyricsSource.ENABLED_ITUNES] = source.enabled
-                        "netease" -> preferences[LyricsSource.ENABLED_NETEASE] = source.enabled
-                        "qq_music" -> preferences[LyricsSource.ENABLED_QQ_MUSIC] = source.enabled
-                    }
-                }
-                DataSourceType.COVER -> {
-                    when (source.sourceId) {
-                        "musicbrainz" -> preferences[CoverSource.ENABLED_MUSICBRAINZ] = source.enabled
-                        "itunes" -> preferences[CoverSource.ENABLED_ITUNES] = source.enabled
-                        "netease" -> preferences[CoverSource.ENABLED_NETEASE] = source.enabled
-                        "qq_music" -> preferences[CoverSource.ENABLED_QQ_MUSIC] = source.enabled
-                    }
-                }
-            }
-
             // Sync per-source search limit to its legacy key (limit is type-agnostic).
             // Callers always pass the current config via copy(), so this never clobbers
             // an unrelated value; searchLimit == 0 keeps the legacy key untouched.
@@ -615,21 +468,6 @@ class SettingsDataStore @Inject constructor(
             val reordered = typeConfig.reorderSources(orderedSourceIds)
             val newConfig = current.updateConfig(reordered)
             preferences[SourceConfig.CONFIGURATIONS] = json.encodeToString(newConfig)
-
-            // Also update legacy priority strings for backward compatibility
-            // This ensures OnlineMetadataViewModel and AggregatedOnlineMetadataRepository
-            // read the correct priority when using metadataSourcePriority/lyricsSourcePriority/coverSourcePriority
-            when (type) {
-                DataSourceType.METADATA -> {
-                    preferences[SourcePriority.METADATA] = orderedSourceIds.joinToString(",")
-                }
-                DataSourceType.LYRICS -> {
-                    preferences[SourcePriority.LYRICS] = orderedSourceIds.joinToString(",")
-                }
-                DataSourceType.COVER -> {
-                    preferences[SourcePriority.COVER] = orderedSourceIds.joinToString(",")
-                }
-            }
         }
     }
 
@@ -711,29 +549,9 @@ class SettingsDataStore @Inject constructor(
         }
     }
 
-    suspend fun setOnlineSearchLimitMusicBrainz(limit: Int) {
-        context.settingsDataStore.edit { preferences ->
-            preferences[OnlineSearch.LIMIT_MUSICBRAINZ] = normalizeOnlineSearchLimit(limit)
-        }
-    }
 
-    suspend fun setOnlineSearchLimitITunes(limit: Int) {
-        context.settingsDataStore.edit { preferences ->
-            preferences[OnlineSearch.LIMIT_ITUNES] = normalizeOnlineSearchLimit(limit)
-        }
-    }
 
-    suspend fun setOnlineSearchLimitNetease(limit: Int) {
-        context.settingsDataStore.edit { preferences ->
-            preferences[OnlineSearch.LIMIT_NETEASE] = normalizeOnlineSearchLimit(limit)
-        }
-    }
 
-    suspend fun setOnlineSearchLimitQQMusic(limit: Int) {
-        context.settingsDataStore.edit { preferences ->
-            preferences[OnlineSearch.LIMIT_QQ_MUSIC] = normalizeOnlineSearchLimit(limit)
-        }
-    }
 
     private fun normalizeOnlineSearchLimit(limit: Int): Int {
         return if (limit <= 0) 0 else limit.coerceIn(5, 200)

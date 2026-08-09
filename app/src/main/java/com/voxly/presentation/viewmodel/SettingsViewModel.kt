@@ -252,27 +252,17 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setOnlineSearchLimitMusicBrainz(limit: Int) {
+    /**
+     * Sets a per-source search limit via the unified source-config API
+     * (metadata type). Replaces the legacy per-source limit setters.
+     */
+    fun setSourceLimit(sourceId: String, limit: Int) {
         viewModelScope.launch {
-            settingsDataStore.setOnlineSearchLimitMusicBrainz(limit)
-        }
-    }
-
-    fun setOnlineSearchLimitITunes(limit: Int) {
-        viewModelScope.launch {
-            settingsDataStore.setOnlineSearchLimitITunes(limit)
-        }
-    }
-
-    fun setOnlineSearchLimitNetease(limit: Int) {
-        viewModelScope.launch {
-            settingsDataStore.setOnlineSearchLimitNetease(limit)
-        }
-    }
-
-    fun setOnlineSearchLimitQQMusic(limit: Int) {
-        viewModelScope.launch {
-            settingsDataStore.setOnlineSearchLimitQQMusic(limit)
+            val current = sourceConfigurations.value
+            val source = current.metadata.getSource(sourceId)
+            if (source != null) {
+                settingsDataStore.updateSourceConfig(DataSourceType.METADATA, source.copy(searchLimit = limit))
+            }
         }
     }
 
@@ -531,10 +521,6 @@ class SettingsViewModel @Inject constructor(
         settingsDataStore.themeMode,
         settingsDataStore.appleCountryCode,
         settingsDataStore.onlineSearchLimit,
-        settingsDataStore.onlineSearchLimitMusicBrainz,
-        settingsDataStore.onlineSearchLimitITunes,
-        settingsDataStore.onlineSearchLimitNetease,
-        settingsDataStore.onlineSearchLimitQQMusic,
         sourceConfigurations,
         settingsDataStore.loggingEnabled,
         settingsDataStore.replayGainTargetLoudness,
@@ -543,6 +529,7 @@ class SettingsViewModel @Inject constructor(
         settingsDataStore.lyricsTimestampFormatEnabled,
         settingsDataStore.floatingBottomNavEnabled
     ) { values ->
+        val metadataConfigs = (values[6] as SourceConfigurations).metadata
         SettingsUiState(
             dynamicColors = values[0] as Boolean,
             metadataEditorDynamicAlbumColor = values[1] as Boolean,
@@ -550,17 +537,17 @@ class SettingsViewModel @Inject constructor(
             themeMode = values[3] as String,
             appleCountryCode = values[4] as String,
             onlineSearchLimit = values[5] as Int,
-            onlineSearchLimitMusicBrainz = values[6] as Int,
-            onlineSearchLimitITunes = values[7] as Int,
-            onlineSearchLimitNetease = values[8] as Int,
-            onlineSearchLimitQQMusic = values[9] as Int,
-            sourceConfigurations = values[10] as SourceConfigurations,
-            loggingEnabled = values[11] as Boolean,
-            replayGainTargetLoudness = values[12] as Float,
-            scanMode = values[13] as String,
-            minDurationFilterEnabled = values[14] as Boolean,
-            lyricsTimestampFormatEnabled = values[15] as Boolean,
-            floatingBottomNavEnabled = values[16] as Boolean
+            onlineSearchLimitMusicBrainz = metadataConfigs.searchLimitFor("musicbrainz", values[5] as Int),
+            onlineSearchLimitITunes = metadataConfigs.searchLimitFor("itunes", values[5] as Int),
+            onlineSearchLimitNetease = metadataConfigs.searchLimitFor("netease", values[5] as Int),
+            onlineSearchLimitQQMusic = metadataConfigs.searchLimitFor("qq_music", values[5] as Int),
+            sourceConfigurations = values[6] as SourceConfigurations,
+            loggingEnabled = values[7] as Boolean,
+            replayGainTargetLoudness = values[8] as Float,
+            scanMode = values[9] as String,
+            minDurationFilterEnabled = values[10] as Boolean,
+            lyricsTimestampFormatEnabled = values[11] as Boolean,
+            floatingBottomNavEnabled = values[12] as Boolean
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STATE_FLOW_TIMEOUT_MS), SettingsUiState())
 }

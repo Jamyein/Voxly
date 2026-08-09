@@ -692,11 +692,12 @@ class LyricsRepositoryImpl @Inject constructor(
     }
 
     private suspend fun getLyricsSourceSettings(): LyricsSourceSettings {
+        val lyricsSources = settingsDataStore.sourceConfigurations.first().lyrics
         return LyricsSourceSettings(
-            enableNetease = settingsDataStore.lyricsSourceEnabledNetease.first(),
-            enableQQMusic = settingsDataStore.lyricsSourceEnabledQQMusic.first(),
+            enableNetease = lyricsSources.isSourceEnabled("netease"),
+            enableQQMusic = lyricsSources.isSourceEnabled("qq_music"),
             searchLimit = normalizeSearchLimit(settingsDataStore.onlineSearchLimit.first()),
-            priority = settingsDataStore.lyricsSourcePriority.first()
+            priority = lyricsSources.priority()
         )
     }
 
