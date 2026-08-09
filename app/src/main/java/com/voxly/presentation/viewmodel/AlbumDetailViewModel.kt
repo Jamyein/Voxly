@@ -9,7 +9,6 @@ import androidx.palette.graphics.Palette
 import com.voxly.data.local.AudioFileScanner
 import com.voxly.domain.repository.LibraryRepository
 import com.voxly.domain.repository.RefreshStrategy
-import com.voxly.data.local.cache.MusicCacheDatabaseProvider
 import com.voxly.data.local.cover.CoverUriProvider
 import com.voxly.data.local.metadata.TagLibMetadataProcessor
 import com.voxly.domain.model.AudioFile
@@ -48,7 +47,6 @@ class AlbumDetailViewModel @AssistedInject constructor(
     @Assisted val navKey: AlbumDetail,
     @ApplicationContext private val context: Context,
     private val audioFileScanner: AudioFileScanner,
-    private val databaseProvider: MusicCacheDatabaseProvider,
     private val metadataProcessor: TagLibMetadataProcessor,
     private val coverUriProvider: CoverUriProvider,
     private val libraryRepository: LibraryRepository

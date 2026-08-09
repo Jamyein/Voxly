@@ -166,10 +166,6 @@ class CoverDiskCache @Inject constructor(
         }
     }
 
-    private fun calculateCacheSizeBytes(): Long {
-        return cacheDir.listFiles()?.sumOf { it.length() } ?: 0L
-    }
-
     private fun scaleBitmap(bitmap: Bitmap, targetSize: Int): Bitmap {
         val width = bitmap.width
         val height = bitmap.height

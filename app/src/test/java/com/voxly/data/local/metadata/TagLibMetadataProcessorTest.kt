@@ -21,7 +21,6 @@ import java.io.File
 class TagLibMetadataProcessorTest {
 
     private lateinit var context: Context
-    private lateinit var safPermissionCache: SafPermissionCache
     private lateinit var safWriteAccessService: SafWriteAccessService
     private lateinit var musicLibraryCache: MusicLibraryCache
     private lateinit var processor: TagLibMetadataProcessor
@@ -30,11 +29,10 @@ class TagLibMetadataProcessorTest {
     fun setup() {
         MockKAnnotations.init(this)
         context = mockk()
-        safPermissionCache = mockk(relaxed = true)
         safWriteAccessService = mockk(relaxed = true)
         musicLibraryCache = mockk(relaxed = true)
         every { context.applicationContext } returns context
-        processor = TagLibMetadataProcessor(context, safPermissionCache, safWriteAccessService, musicLibraryCache)
+        processor = TagLibMetadataProcessor(context, safWriteAccessService, musicLibraryCache)
     }
 
     @Ignore("Requires Android runtime or native library")

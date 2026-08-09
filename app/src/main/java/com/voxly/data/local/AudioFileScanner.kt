@@ -92,7 +92,6 @@ class AudioFileScanner @Inject constructor(
     private val globalScanStrategy: com.voxly.data.local.scanner.GlobalScanStrategy,
     private val incrementalScanStrategy: com.voxly.data.local.scanner.IncrementalScanStrategy,
     private val directoryScanStrategy: com.voxly.data.local.scanner.DirectoryScanStrategy,
-    private val fileProcessor: com.voxly.data.local.scanner.FileProcessor,
     // Synchronously-published whitelist selection (lesson #24) — the single
     // authority for directory-scoped display projections.
     private val whitelistRepository: WhitelistRepository

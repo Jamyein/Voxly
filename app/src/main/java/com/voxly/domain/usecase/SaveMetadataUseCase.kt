@@ -2,7 +2,6 @@ package com.voxly.domain.usecase
 
 import timber.log.Timber
 import com.voxly.data.local.metadata.RecoverableMediaStoreException
-import com.voxly.data.local.saf.SafWriteAccessService
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.domain.repository.AudioRepository
 import com.voxly.domain.repository.RecentEditsRepository
@@ -15,7 +14,6 @@ import javax.inject.Inject
  */
 class SaveMetadataUseCase @Inject constructor(
     private val audioRepository: AudioRepository,
-    private val safWriteAccessService: SafWriteAccessService,
     private val recentEditsRepository: RecentEditsRepository
 ) {
     private val TAG = "SaveMetadata"

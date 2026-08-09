@@ -279,30 +279,6 @@ object M3EColorExtractor {
     }
 
     /**
-     * Lightens a color by mixing it with white.
-     * @param factor 0.0 = original, 1.0 = pure white
-     */
-    private fun lightenColor(colorInt: Int, factor: Float): Int {
-        val color = Color(colorInt)
-        val white = Color(0xFFFFFFFF.toInt())
-        return Color(
-            red = color.red + (white.red - color.red) * factor,
-            green = color.green + (white.green - color.green) * factor,
-            blue = color.blue + (white.blue - color.blue) * factor,
-            alpha = color.alpha
-        ).toArgb()
-    }
-
-    /**
-     * Calculates luminance of a color using perceptual weights.
-     * Returns value between 0 (black) and 1 (white).
-     */
-    private fun calculateLuminance(colorInt: Int): Float {
-        val color = Color(colorInt)
-        return color.red * 0.299f + color.green * 0.587f + color.blue * 0.114f
-    }
-
-    /**
      * Enhances a color by boosting saturation and ensuring minimum brightness.
      * Returns a more vibrant and readable color.
      * @param saturationBoost Saturation multiplier (default 1.3f)
@@ -406,28 +382,6 @@ object M3EColorExtractor {
                 // Fallback: force white
                 0xFFFFFFFF.toInt()
             }
-        }
-    }
-
-    /**
-     * Ensures text color has sufficient contrast against background.
-     * Returns white or black based on which provides better contrast.
-     */
-    private fun ensureContrast(backgroundColor: Int, defaultTextColor: Int, minRatio: Float): Int {
-        val bgColor = Color(backgroundColor)
-        val white = Color(0xFFFFFFFF.toInt())
-        val black = Color(0xFF000000.toInt())
-
-        val whiteContrast = ColorExtractor.calculateContrastRatio(white, bgColor)
-        val blackContrast = ColorExtractor.calculateContrastRatio(black, bgColor)
-
-        return if (whiteContrast >= minRatio || whiteContrast >= blackContrast) {
-            0xFFFFFFFF.toInt()
-        } else if (blackContrast >= minRatio) {
-            0xFF000000.toInt()
-        } else {
-            // If neither meets minimum, return the better one
-            if (whiteContrast > blackContrast) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
         }
     }
 }

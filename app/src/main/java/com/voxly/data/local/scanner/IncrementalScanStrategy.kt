@@ -1,9 +1,7 @@
 package com.voxly.data.local.scanner
 
-import com.voxly.core.util.SortUtil
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.SettingsDataStore
-import com.voxly.data.local.metadata.TagLibMetadataProcessor
 import com.voxly.domain.model.AudioFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -15,13 +13,11 @@ class IncrementalScanStrategy @Inject constructor(
     private val mediaStoreDataSource: MediaStoreDataSource,
     private val libraryCache: MusicLibraryCache,
     private val settingsDataStore: SettingsDataStore,
-    private val metadataProcessor: TagLibMetadataProcessor,
     private val fileProcessor: FileProcessor
 ) : ScanStrategy {
     companion object {
         private const val TAG = "IncrementalScanStrategy"
         private const val PROGRESS_BATCH_SIZE = 500
-        private val chineseCollator = SortUtil.chineseCollator
     }
 
     override suspend fun scan(): List<AudioFile> = scan(onProgress = {})
@@ -99,6 +95,6 @@ class IncrementalScanStrategy @Inject constructor(
 
         (retained + updatedFiles)
             .distinctBy { it.path }
-            .sortedWith(compareBy(chineseCollator) { it.metadata.getDisplayTitle(it.name) })
+            .sortedByDisplayTitle()
     }
 }

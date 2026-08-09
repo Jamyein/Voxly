@@ -3,7 +3,6 @@ package com.voxly.data.local.scanner
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.cover.CoverDiskCache
 import com.voxly.data.local.metadata.TagLibMetadataProcessor
 import com.voxly.domain.model.AudioFile
@@ -34,7 +33,6 @@ class DeepEnrichProcessor @Inject constructor(
     @ApplicationContext private val context: Context,
     private val metadataProcessor: TagLibMetadataProcessor,
     private val coverDiskCache: CoverDiskCache,
-    private val musicLibraryCache: MusicLibraryCache,
     @Named("ApplicationScope") private val applicationScope: CoroutineScope
 ) {
     companion object {

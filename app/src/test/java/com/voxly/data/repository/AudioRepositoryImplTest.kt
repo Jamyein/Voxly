@@ -41,7 +41,6 @@ class AudioRepositoryImplTest {
     private lateinit var metadataProcessor: TagLibMetadataProcessor
     private lateinit var tagWriteManager: TagWriteManager
     private lateinit var libraryCache: MusicLibraryCache
-    private lateinit var coverUriProvider: CoverUriProvider
     private lateinit var coverDiskCache: CoverDiskCache
     private lateinit var repository: AudioRepositoryImpl
 
@@ -52,11 +51,10 @@ class AudioRepositoryImplTest {
         metadataProcessor = mockk(relaxed = true)
         tagWriteManager = mockk(relaxed = true)
         libraryCache = mockk(relaxed = true)
-        coverUriProvider = mockk(relaxed = true)
         coverDiskCache = mockk(relaxed = true)
         repository = AudioRepositoryImpl(
             context, scanner, metadataProcessor, tagWriteManager,
-            libraryCache, coverUriProvider, coverDiskCache
+            libraryCache, coverDiskCache
         )
     }
 

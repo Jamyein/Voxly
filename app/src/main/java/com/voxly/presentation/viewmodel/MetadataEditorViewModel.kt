@@ -7,24 +7,17 @@ import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import timber.log.Timber
-import com.voxly.data.local.AudioFileScanner
 import com.voxly.data.local.SettingsDataStore
-import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.saf.SafGrantType
 import com.voxly.data.local.saf.SafWriteAccessService
-import com.voxly.data.repository.AggregatedOnlineMetadataRepository
 import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.domain.model.Lyrics
 import com.voxly.domain.model.ReplayGainInfo
 import com.voxly.domain.repository.AudioRepository
-import com.voxly.domain.repository.LyricsRepository
 import com.voxly.domain.repository.OnlineLyricsResult
 import com.voxly.domain.repository.OnlineRecording
-import com.voxly.domain.repository.ReplayGainRepository
-import com.voxly.domain.repository.RecentEditsRepository
 import com.voxly.domain.usecase.ApplyOnlineMetadataUseCase
-import com.voxly.domain.usecase.SaveMetadataUseCase
 import com.voxly.presentation.components.lyricsposter.M3EColorExtractor
 import com.voxly.presentation.components.lyricsposter.M3EColorExtractor.M3EColors
 import com.voxly.presentation.navigation.MetadataEditor
@@ -82,19 +75,10 @@ class MetadataEditorViewModel @AssistedInject constructor(
     @Assisted val navKey: MetadataEditor,
     @ApplicationContext private val context: android.content.Context,
     private val audioRepository: AudioRepository,
-    private val replayGainRepository: ReplayGainRepository,
-    private val lyricsRepository: LyricsRepository,
-    private val aggregatedOnlineMetadataRepository: AggregatedOnlineMetadataRepository,
-    private val onlineLyricsSearchStrategy: OnlineLyricsSearchStrategy,
-    private val coverSearchStrategy: CoverSearchStrategy,
     private val settingsDataStore: SettingsDataStore,
     private val safWriteAccessService: SafWriteAccessService,
-    private val recentEditsRepository: RecentEditsRepository,
-    private val audioFileScanner: AudioFileScanner,
-    private val musicLibraryCache: MusicLibraryCache,
     private val searchSeedHolder: SearchSeedHolder,
     private val pendingMetadataHolder: PendingMetadataHolder,
-    private val saveMetadataUseCase: SaveMetadataUseCase,
     private val applyOnlineMetadataUseCase: ApplyOnlineMetadataUseCase,
     // Delegated helpers for separation of concerns
     val lyricsSearchHelper: LyricsSearchHelper,

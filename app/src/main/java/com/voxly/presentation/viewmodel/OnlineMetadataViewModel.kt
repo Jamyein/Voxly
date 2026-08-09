@@ -53,7 +53,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import timber.log.Timber
 import java.io.File
-import java.net.URLDecoder
 
 @HiltViewModel(assistedFactory = OnlineMetadataViewModel.Factory::class)
 class OnlineMetadataViewModel @AssistedInject constructor(
@@ -816,12 +815,6 @@ class OnlineMetadataViewModel @AssistedInject constructor(
 
     fun clearErrorMessage() {
         
-    }
-
-    private fun decodeNavArg(value: String?): String {
-        val raw = value ?: return ""
-        if (!raw.contains('%') && !raw.contains('+')) return raw
-        return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
     }
 
     private fun parseFromFileName(name: String): ParsedFileName {

@@ -13,7 +13,6 @@ import android.util.LruCache
 import com.kyant.taglib.Picture
 import com.kyant.taglib.TagLib
 import com.voxly.data.local.MusicLibraryCache
-import com.voxly.data.local.SafPermissionCache
 import com.voxly.data.local.saf.SafWriteAccessService
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.domain.model.parseMediaStoreTrackField
@@ -66,7 +65,6 @@ private val SEARCH_DIRECTORIES = listOf(
 @Singleton
 class TagLibMetadataProcessor @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val safPermissionCache: SafPermissionCache,
     private val safWriteAccessService: SafWriteAccessService,
     private val musicLibraryCache: MusicLibraryCache
 ) {

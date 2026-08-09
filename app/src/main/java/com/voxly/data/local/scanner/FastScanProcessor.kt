@@ -1,8 +1,6 @@
 package com.voxly.data.local.scanner
 
 import android.content.Context
-import com.voxly.data.local.SettingsDataStore
-import com.voxly.data.local.metadata.TagLibMetadataProcessor
 import com.voxly.data.local.metadata.lightweight.LightweightMetadataParser
 import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioMetadata
@@ -30,8 +28,7 @@ import javax.inject.Singleton
 @Singleton
 class FastScanProcessor @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val mediaStoreDataSource: MediaStoreDataSource,
-    private val settingsDataStore: SettingsDataStore
+    private val mediaStoreDataSource: MediaStoreDataSource
 ) {
     companion object {
         private const val TAG = "FastScanProcessor"

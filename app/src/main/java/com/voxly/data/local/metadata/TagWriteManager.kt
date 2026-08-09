@@ -3,7 +3,6 @@ package com.voxly.data.local.metadata
 import android.content.Context
 import android.media.MediaScannerConnection
 import com.voxly.core.util.Constants
-import com.voxly.data.local.MusicLibraryCache
 import com.voxly.domain.repository.WhitelistRepository
 import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioMetadata
@@ -31,8 +30,7 @@ import javax.inject.Singleton
 class TagWriteManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val tagLibMetadataProcessor: TagLibMetadataProcessor,
-    private val whitelistRepository: WhitelistRepository,
-    private val musicLibraryCache: MusicLibraryCache
+    private val whitelistRepository: WhitelistRepository
 ) {
     companion object {
         private const val TAG = "TagWriteManager"

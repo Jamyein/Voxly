@@ -97,48 +97,6 @@ private fun AlbumGroup.coverFile(): com.voxly.domain.model.AudioFile? {
  * Album art image with shared element support.
  * Uses composition locals to access shared transition scope.
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-private fun AlbumArtWithSharedElement(
-    filePath: String?,
-    albumId: Long?,
-    sharedElementKey: String,
-    size: androidx.compose.ui.unit.Dp,
-    sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null
-) {
-    val shape = MaterialTheme.shapes.small
-    val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
-
-    Box(
-        modifier = if (canUseSharedTransition) {
-            with(sharedTransitionScope) {
-                Modifier
-                    .size(size)
-                    .sharedElement(
-                        rememberSharedContentState(key = sharedElementKey),
-                        animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = rememberSharedElementBoundsTransform()
-                    )
-                    .clip(shape)
-            }
-        } else {
-            Modifier
-                .size(size)
-                .clip(shape)
-        }
-    ) {
-        AlbumArtImage(
-            filePath = filePath,
-            albumId = albumId,
-            contentDescription = null,
-            size = size,
-            modifier = Modifier.fillMaxSize(),
-            clipShape = shape
-        )
-    }
-}
-
 /**
  * Album screen content (list/grid) without navigation.
  * Used as the list pane in dual-pane layout.

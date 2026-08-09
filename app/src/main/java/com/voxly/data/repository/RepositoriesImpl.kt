@@ -44,7 +44,6 @@ class AudioRepositoryImpl @Inject constructor(
     private val metadataProcessor: TagLibMetadataProcessor,
     private val tagWriteManager: TagWriteManager,
     private val libraryCache: MusicLibraryCache,
-    private val coverUriProvider: CoverUriProvider,
     private val coverDiskCache: CoverDiskCache
 ) : AudioRepository {
     companion object {
