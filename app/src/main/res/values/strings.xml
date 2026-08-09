@@ -237,6 +237,10 @@
     <string name="batch_edit_metadata_title">Batch Edit Metadata</string>
     <string name="batch_edit_metadata_placeholder">Enter metadata values and check the fields you want to update</string>
     <string name="album_art_picker_title">Select Album Art</string>
+    <string name="pick_from_gallery">Choose from Gallery</string>
+    <string name="album_art_current_cover_section">Current Cover</string>
+    <string name="album_art_viewer_hint">Pinch or double-tap to zoom</string>
+    <string name="album_art_dimensions">%1$d × %2$d px</string>
     <string name="album_art_picker_placeholder">Select an image from gallery or take a photo to set as album art for all selected files</string>
     <string name="album_art_selected">Image selected</string>
     <string name="album_art_picker_hint">Use the parent screen to pick album art</string>

@@ -155,6 +155,10 @@
     <string name="batch_edit_metadata_title">批量编辑元数据</string>
     <string name="batch_edit_metadata_placeholder">批量元数据编辑器将在此实现</string>
     <string name="album_art_picker_title">选择专辑封面</string>
+    <string name="pick_from_gallery">从相册选择</string>
+    <string name="album_art_current_cover_section">当前封面</string>
+    <string name="album_art_viewer_hint">双指或双击缩放</string>
+    <string name="album_art_dimensions">%1$d × %2$d px</string>
     <string name="album_art_picker_placeholder">专辑封面选择器将在此实现</string>
 
     <!-- Batch Operations (Integrated) -->

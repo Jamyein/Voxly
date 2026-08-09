@@ -821,6 +821,7 @@ private fun MetadataEditorDialogsAndSheets(
     if (showAlbumArtOptions) {
         AlbumArtOptionsSheet(
             hasAlbumArt = hasAlbumArt,
+            albumArt = previewAlbumArt,
             onDismiss = { onShowAlbumArtOptionsChange(false) },
             onPickFromGallery = {
                 onShowAlbumArtOptionsChange(false)

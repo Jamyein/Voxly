@@ -346,3 +346,7 @@
 - 用户报：艺术家详情顶部大名字在共享过渡时先显示"..."再跳变完整名。根因：HeroSection 的 64sp 大名字与列表端名字都用 `sharedElement(...)`（无 resizeMode 参数）——`sharedElement` 的 approachMeasure 用 `Constraints.fixed(动画宽度, 动画高度)` 重新测量内容，push 起始 bounds 是列表小文本宽度，64sp 名字在窄宽度下 maxLines=2 也放不下 → 省略成"..."；随 bounds 长大文本不断重排，直到宽度足够才"跳变"出完整名。而专辑流程（标题/艺术家名）用 `sharedBounds(..., resizeMode = ResizeMode.scaleToBounds())`——内容按**自然尺寸**测量一次，graphicsLayer 整体缩放到动画 bounds，过渡中不重排、不省略，完整名始终可见（只是缩放）。
 - 修复：艺术家名两端（HeroSection + ArtistGridItem + ArtistListItem）`sharedElement` → `sharedBounds` + `ResizeMode.scaleToBounds()`，与专辑标题模式一致。grep 全仓 `sharedElement(` 核对：唯一文本共享元素就是这三处名字（其余 sharedElement 都是图片/封面，不需要 resizeMode）。
 - Rule: 任何 Text 作为共享元素（列表标题 ↔ 详情大标题），一律 `sharedBounds` + `scaleToBounds`；`sharedElement` 只用于位图/图标等"按任意尺寸重排无副作用"的内容。排查文本跳变先看两端是否 sharedBounds + scaleToBounds，再看 maxLines/overflow 是否两端一致。
+
+## 68. `isNullOrEmpty()` 只定义在 `Array<T>?`/`CharSequence?`/`Collection?`/`Map?` 上——原始数组（`ByteArray?`/`IntArray?` 等）没有该扩展
+- 给 `AlbumArtOptionsSheet` 加封面尺寸 chip 时，对 `albumArt: ByteArray?` 写 `bytes.isNullOrEmpty()`，编译报 `Unresolved reference 'isNullOrEmpty'`：Kotlin stdlib 的 `isNullOrEmpty()` 覆盖 `Array<out T>?`、`CharSequence?`、`Collection<T>?`、`Map<K,V>?`，但**不覆盖原始类型数组**（ByteArray/IntArray/FloatArray… 的 null 版本）。改成 `bytes == null || bytes.isEmpty()` 后编译通过，且 else 分支里 `bytes` 智能转为非空（`ByteArray.isEmpty()` 是 stdlib 提供的成员扩展，可用）。
+- Rule: 对原始类型数组（ByteArray、IntArray、ShortArray 等）判空统一写 `x == null || x.isEmpty()`，不要想当然用 `isNullOrEmpty()`——编译器报 Unresolved 时先查目标类型是否属于该扩展的适用域（Array/CharSequence/Collection/Map），原始数组不属于。
