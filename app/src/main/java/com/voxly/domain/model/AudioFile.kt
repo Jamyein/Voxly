@@ -3,6 +3,8 @@ package com.voxly.domain.model
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.voxly.core.util.Constants
+import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
+import com.voxly.core.util.formatGainDb
 import kotlinx.collections.immutable.ImmutableList
 import java.io.Serializable
 
@@ -31,11 +33,9 @@ data class AudioFile(
     val replayGainInfo: ReplayGainInfo? = null,
     val mediaStoreAlbumId: Long? = null,
     val mediaStoreArtistId: Long? = null,
+    private val metadataStoreAlbumId: Long = 0,
     val dateAdded: Long = 0
 ) {
-    companion object {
-        private val ALBUM_ART_URI = Uri.parse("content://media/external/audio/albumart")
-    }
 
     /**
      * Returns the album art URI for fast thumbnail loading via MediaStore.
@@ -45,7 +45,7 @@ data class AudioFile(
      */
     fun getAlbumArtUri(): Uri? {
         return mediaStoreAlbumId?.let { albumId ->
-            Uri.withAppendedPath(ALBUM_ART_URI, albumId.toString())
+            Uri.withAppendedPath(MEDIA_STORE_ALBUM_ART_URI, albumId.toString())
         }
     }
 
@@ -203,14 +203,14 @@ data class ReplayGainInfo(
      * Returns track gain in dB format.
      */
     fun getFormattedTrackGain(): String {
-        return String.format("%.2f dB", trackGain)
+        return formatGainDb(trackGain)
     }
 
     /**
      * Returns album gain in dB format.
      */
     fun getFormattedAlbumGain(): String {
-        return albumGain?.let { String.format("%.2f dB", it) } ?: "N/A"
+        return albumGain?.let { formatGainDb(it) } ?: "N/A"
     }
 
     /**

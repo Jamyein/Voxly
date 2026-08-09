@@ -11,6 +11,7 @@ import com.voxly.data.remote.mapper.OnlineRecordingMapper.SingerData
 import com.voxly.data.remote.wangy.WangyRepository
 import com.voxly.data.remote.downloadImageBytes
 import com.voxly.data.remote.NetworkConstants
+import com.voxly.data.remote.toUserFriendlyError
 import com.voxly.domain.repository.OnlineRecording
 import com.voxly.domain.repository.OnlineRelease
 import com.voxly.domain.repository.OnlineReleaseDetails
@@ -27,10 +28,8 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
-import javax.net.ssl.SSLException
 
 private const val TAG = "NetEaseMetadata"
 
@@ -418,32 +417,5 @@ class NetEaseMetadataRepository @Inject constructor(
         } else {
             trimmed
         }
-    }
-
-    private fun Throwable.toUserFriendlyError(): String {
-        val message = this.message ?: "Unknown error"
-        
-        if (this is SSLException || 
-            message.contains("chain validation failed", ignoreCase = true) ||
-            message.contains("SSL", ignoreCase = true) &&
-            (message.contains("validation", ignoreCase = true) || 
-             message.contains("certificate", ignoreCase = true))
-        ) {
-            return "网络连接失败：SSL 证书验证错误。请检查设备日期/时间设置，或联系网络管理员。"
-        }
-        
-        if (this is UnknownHostException || message.contains("Unable to resolve host", ignoreCase = true)) {
-            return "网络连接失败：无法解析服务器地址。请检查网络连接。"
-        }
-        
-        if (message.contains("timeout", ignoreCase = true)) {
-            return "网络连接超时：请检查网络连接后重试。"
-        }
-        
-        if (message.contains("Connection refused", ignoreCase = true)) {
-            return "网络连接被拒绝：请稍后重试。"
-        }
-        
-        return message
     }
 }

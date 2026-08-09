@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,14 +22,12 @@ class CoverUriProvider @Inject constructor(
     private val contentResolver: ContentResolver = context.contentResolver
     private val coverCacheDir = File(context.cacheDir, "covers").apply { mkdirs() }
 
-    private val albumArtUri = Uri.parse("content://media/external/audio/albumart")
-
     suspend fun getCoverUri(
         albumId: Long?,
         filePath: String? = null
     ): Uri? = withContext(Dispatchers.IO) {
         if (albumId != null && albumId > 0) {
-            val uri = ContentUris.withAppendedId(albumArtUri, albumId)
+            val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
             val exists = uriExistsCached(uri)
             if (exists) {
                 return@withContext uri
@@ -95,7 +94,7 @@ class CoverUriProvider @Inject constructor(
 
     fun getMediaStoreUri(albumId: Long): Uri? {
         if (albumId <= 0) return null
-        val uri = ContentUris.withAppendedId(albumArtUri, albumId)
+        val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
         return if (uriExistsCached(uri)) uri else null
     }
 
@@ -169,7 +168,6 @@ class CoverUriProvider @Inject constructor(
         private const val MAX_URI_EXISTS_CACHE = 5000
         private const val MAX_FOLDER_COVER_CACHE = 5000
         private const val MAX_EMBEDDED_COVER_CACHE = 3000
-        private val albumArtUriCompanion = Uri.parse("content://media/external/audio/albumart")
 
         private val uriExistsCache = LinkedHashMap<Uri, Boolean>(MAX_URI_EXISTS_CACHE, 0.75f, true)
         private val folderCoverCache = LinkedHashMap<String, Uri?>(MAX_FOLDER_COVER_CACHE, 0.75f, true)
@@ -198,7 +196,7 @@ class CoverUriProvider @Inject constructor(
         fun invalidateAlbumId(albumId: Long) {
             if (albumId <= 0) return
             synchronized(uriExistsCache) {
-                val uri = ContentUris.withAppendedId(albumArtUriCompanion, albumId)
+                val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
                 uriExistsCache.remove(uri)
             }
             _cacheInvalidationVersion.value++

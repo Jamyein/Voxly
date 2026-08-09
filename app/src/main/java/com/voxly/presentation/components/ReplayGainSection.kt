@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.voxly.R
+import com.voxly.core.util.formatGainDb
 import com.voxly.domain.model.ReplayGainInfo
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
@@ -170,7 +171,7 @@ fun ReplayGainSection(
                     replayGainInfo.albumGain?.let { albumGain ->
                         ReplayGainRow(
                             label = stringResource(R.string.replay_gain_album),
-                            value = String.format("%.2f dB", albumGain)
+                            value = formatGainDb(albumGain)
                         )
                     }
                     replayGainInfo.albumPeak?.let { albumPeak ->

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import com.google.gson.Gson
+import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import com.voxly.core.util.PathUtils
 import com.voxly.data.local.SettingsDataStore
 import kotlinx.coroutines.sync.Mutex
@@ -43,7 +44,6 @@ class MusicLibraryCache @Inject constructor(
 ) {
     companion object {
         private const val TAG = "MusicLibraryCache"
-        private val ALBUM_ART_URI = Uri.parse("content://media/external/audio/albumart")
     }
     
     private val gson = Gson()
@@ -732,7 +732,7 @@ class MusicLibraryCache @Inject constructor(
      * Gets the album art URI for a given album ID.
      */
     fun getAlbumArtUri(albumId: Long): Uri {
-        return Uri.withAppendedPath(ALBUM_ART_URI, albumId.toString())
+        return Uri.withAppendedPath(MEDIA_STORE_ALBUM_ART_URI, albumId.toString())
     }
 
     // ==================== Artist Link Operations ====================

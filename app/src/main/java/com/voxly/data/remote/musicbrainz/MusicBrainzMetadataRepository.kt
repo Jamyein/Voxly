@@ -11,9 +11,9 @@ import com.voxly.domain.repository.OnlineRelease
 import com.voxly.domain.repository.OnlineReleaseDetails
 import com.voxly.domain.repository.OnlineSource
 import com.voxly.domain.repository.OnlineSourceResult
-import com.voxly.data.local.SettingsDataStore
 import com.voxly.data.remote.downloadImageBytes
 import com.voxly.data.remote.NetworkConstants
+import com.voxly.data.remote.toUserFriendlyError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -22,10 +22,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
-import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
-import javax.net.ssl.SSLException
 
 private const val TAG = "MusicBrainzMetadata"
 
@@ -35,10 +33,8 @@ private const val TAG = "MusicBrainzMetadata"
  */
 @Singleton
 class MusicBrainzMetadataRepository @Inject constructor(
-    private val musicBrainzRepository: MusicBrainzRepository,
-    private val settingsDataStore: SettingsDataStore
+    private val musicBrainzRepository: MusicBrainzRepository
 ) {
-    private val detailSemaphore = kotlinx.coroutines.sync.Semaphore(5)
 
     /**
      * Searches releases by artist and album with Flow-based streaming.
@@ -183,32 +179,5 @@ class MusicBrainzMetadataRepository @Inject constructor(
 
     private fun <T> applyLimit(list: List<T>, limit: Int): List<T> {
         return if (limit <= 0) list else list.take(limit)
-    }
-
-    private fun Throwable.toUserFriendlyError(): String {
-        val message = this.message ?: "Unknown error"
-        
-        if (this is SSLException || 
-            message.contains("chain validation failed", ignoreCase = true) ||
-            message.contains("SSL", ignoreCase = true) &&
-            (message.contains("validation", ignoreCase = true) || 
-             message.contains("certificate", ignoreCase = true))
-        ) {
-            return "网络连接失败：SSL 证书验证错误。请检查设备日期/时间设置，或联系网络管理员。"
-        }
-        
-        if (this is UnknownHostException || message.contains("Unable to resolve host", ignoreCase = true)) {
-            return "网络连接失败：无法解析服务器地址。请检查网络连接。"
-        }
-        
-        if (message.contains("timeout", ignoreCase = true)) {
-            return "网络连接超时：请检查网络连接后重试。"
-        }
-        
-        if (message.contains("Connection refused", ignoreCase = true)) {
-            return "网络连接被拒绝：请稍后重试。"
-        }
-        
-        return message
     }
 }

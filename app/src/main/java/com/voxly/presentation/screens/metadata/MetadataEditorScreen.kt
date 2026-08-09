@@ -55,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.R
+import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import com.voxly.data.local.saf.SafGrantType
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
@@ -587,7 +588,7 @@ private fun MetadataEditorSuccessContent(
         if (albumArt == null) {
             if (mediaStoreAlbumId != null && mediaStoreAlbumId > 0) {
                 android.content.ContentUris.withAppendedId(
-                    android.net.Uri.parse("content://media/external/audio/albumart"),
+                    MEDIA_STORE_ALBUM_ART_URI,
                     mediaStoreAlbumId
                 )
             } else {
@@ -887,19 +888,6 @@ private fun MetadataReplayGainSection(
         onClear = onClearReplayGain,
         error = replayGainScanError
     )
-}
-
-/**
- * Generates a field label with modified indicator if the field is in the modified set.
- */
-@Composable
-private fun fieldLabel(field: MetadataField, baseLabelResId: Int, modifiedFields: Set<MetadataField>): String {
-    val baseLabel = stringResource(baseLabelResId)
-    return if (field in modifiedFields) {
-        baseLabel + stringResource(R.string.field_modified)
-    } else {
-        baseLabel
-    }
 }
 
 /**

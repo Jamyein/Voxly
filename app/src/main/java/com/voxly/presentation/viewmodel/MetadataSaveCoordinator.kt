@@ -1,5 +1,6 @@
 package com.voxly.presentation.viewmodel
 
+import com.voxly.core.util.formatGainDb
 import com.voxly.data.local.AudioFileScanner
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.cover.CoverUriProvider
@@ -50,9 +51,9 @@ class MetadataSaveCoordinator @Inject constructor(
 
         val metadataToSave = if (preservedRg != null) {
             val rgCustomFields = buildMap {
-                put("REPLAYGAIN_TRACK_GAIN", String.format("%.2f dB", preservedRg.trackGain))
+                put("REPLAYGAIN_TRACK_GAIN", formatGainDb(preservedRg.trackGain))
                 put("REPLAYGAIN_TRACK_PEAK", String.format("%.6f", preservedRg.trackPeak))
-                preservedRg.albumGain?.let { put("REPLAYGAIN_ALBUM_GAIN", String.format("%.2f dB", it)) }
+                preservedRg.albumGain?.let { put("REPLAYGAIN_ALBUM_GAIN", formatGainDb(it)) }
                 preservedRg.albumPeak?.let { put("REPLAYGAIN_ALBUM_PEAK", String.format("%.6f", it)) }
                 preservedRg.trackLoudness?.let { put("REPLAYGAIN_TRACK_LOUDNESS", String.format("%.2f LUFS", it)) }
                 preservedRg.albumLoudness?.let { put("REPLAYGAIN_ALBUM_LOUDNESS", String.format("%.2f LUFS", it)) }

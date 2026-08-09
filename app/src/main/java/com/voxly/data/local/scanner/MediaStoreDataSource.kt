@@ -9,6 +9,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 import com.voxly.core.util.Constants
+import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import com.voxly.data.local.metadata.TagLibMetadataProcessor
 import com.voxly.data.local.saf.SafWriteAccessService
 import com.voxly.domain.model.AudioFile
@@ -37,7 +38,6 @@ class MediaStoreDataSource @Inject constructor(
     companion object {
         private const val TAG = "MediaStoreDataSource"
         private val AUDIO_URI = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        private val ALBUM_ART_URI = Uri.parse("content://media/external/audio/albumart")
 
         private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "ogg", "m4a", "mp4", "wma", "wav", "ape", "opus")
 
@@ -68,7 +68,7 @@ class MediaStoreDataSource @Inject constructor(
      * Gets the album art URI for a specific album ID.
      */
     fun getAlbumArtUri(albumId: Long): Uri {
-        return Uri.withAppendedPath(ALBUM_ART_URI, albumId.toString())
+        return Uri.withAppendedPath(MEDIA_STORE_ALBUM_ART_URI, albumId.toString())
     }
 
     /**

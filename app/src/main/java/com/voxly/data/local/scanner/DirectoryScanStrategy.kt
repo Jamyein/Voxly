@@ -1,9 +1,6 @@
 package com.voxly.data.local.scanner
 
-import com.voxly.core.util.SortUtil
 import com.voxly.data.local.MusicLibraryCache
-import com.voxly.data.local.metadata.TagLibMetadataProcessor
-import com.voxly.data.local.saf.SafWriteAccessService
 import com.voxly.domain.model.AudioFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -15,14 +12,11 @@ import javax.inject.Inject
 class DirectoryScanStrategy @Inject constructor(
     private val mediaStoreDataSource: MediaStoreDataSource,
     private val libraryCache: MusicLibraryCache,
-    private val metadataProcessor: TagLibMetadataProcessor,
     private val fileProcessor: FileProcessor,
-    private val fastScanProcessor: FastScanProcessor,
-    private val safWriteAccessService: SafWriteAccessService
+    private val fastScanProcessor: FastScanProcessor
 ) : ScanStrategy {
     companion object {
         private const val TAG = "DirectoryScanStrategy"
-        private val chineseCollator = SortUtil.chineseCollator
     }
 
     suspend fun scanDirectories(
@@ -53,7 +47,7 @@ class DirectoryScanStrategy @Inject constructor(
         directoryPaths.filter { kotlinx.coroutines.currentCoroutineContext().isActive }.flatMap { dir ->
             scanDirectoryInternal(dir)
         }.distinctBy { it.path }
-            .sortedWith(compareBy(chineseCollator) { it.metadata.getDisplayTitle(it.name) })
+            .sortedByDisplayTitle()
     }
 
     private suspend fun scanDirectoriesIncremental(
@@ -150,7 +144,7 @@ class DirectoryScanStrategy @Inject constructor(
             libraryCache.updateCache(updatedFiles)
         }
 
-        allFiles.sortedWith(compareBy(chineseCollator) { it.metadata.getDisplayTitle(it.name) })
+        allFiles.sortedByDisplayTitle()
     }
 
     /**

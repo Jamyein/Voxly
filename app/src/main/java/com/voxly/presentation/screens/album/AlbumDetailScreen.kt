@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import timber.log.Timber
 import com.voxly.R
 import com.voxly.core.util.Constants
+import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.AlbumCoverDecodeSize
 import com.voxly.presentation.components.CoverTransitionBridge
@@ -223,7 +224,7 @@ fun AlbumDetailScreen(
                         val quickCoverUri = remember(initialCoverAlbumId, initialCoverPath, coverUri) {
                             coverUri ?: if (initialCoverAlbumId != null && initialCoverAlbumId > 0) {
                                 android.content.ContentUris.withAppendedId(
-                                    android.net.Uri.parse("content://media/external/audio/albumart"),
+                                    MEDIA_STORE_ALBUM_ART_URI,
                                     initialCoverAlbumId
                                 )
                             } else null

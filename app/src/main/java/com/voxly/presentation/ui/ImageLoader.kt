@@ -8,6 +8,7 @@ import android.net.Uri
 import coil3.BitmapImage
 import coil3.imageLoader
 import coil3.request.ImageRequest
+import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import com.voxly.data.local.cover.CoverUriProvider
 import com.voxly.data.remote.NetworkConstants
 import kotlinx.coroutines.Dispatchers
@@ -15,8 +16,6 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Base64
-
-private val ALBUM_ART_URI = Uri.parse("content://media/external/audio/albumart")
 
 /**
  * Transforms a cover art URL to request the highest resolution (3000x3000).
@@ -142,7 +141,7 @@ private suspend fun loadBitmapViaCoil(context: Context, data: Any, targetSizePx:
  */
 suspend fun loadMediaStoreAlbumArt(context: Context, albumId: Long): Bitmap? {
     if (albumId <= 0L) return null
-    val uri = ContentUris.withAppendedId(ALBUM_ART_URI, albumId)
+    val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
     return loadBitmapViaCoil(context, uri, 300)
 }
 

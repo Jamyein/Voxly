@@ -7,6 +7,7 @@ import com.voxly.data.remote.tengx.TengxRepository
 import com.voxly.data.remote.wangy.WangyRepository
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.domain.model.Lyrics
+import com.voxly.domain.model.LyricsSourceSettings
 import com.voxly.domain.model.SyncedLyricLine
 import com.voxly.domain.repository.LyricsException
 import com.voxly.domain.repository.LyricsRepository
@@ -705,16 +706,6 @@ class LyricsRepositoryImpl @Inject constructor(
 
     private fun <T> applyLimit(list: List<T>, limit: Int): List<T> {
         return if (limit <= 0) list else list.take(limit)
-    }
-
-    private data class LyricsSourceSettings(
-        val enableNetease: Boolean,
-        val enableQQMusic: Boolean,
-        val searchLimit: Int,
-        val priority: List<String>
-    ) {
-        val hasAnyEnabledSource: Boolean
-            get() = enableNetease || enableQQMusic
     }
 
     private fun normalizeFilePath(filePath: String): String {

@@ -68,6 +68,7 @@ object CrashReporter {
     private const val MAX_CRASH_PAGE_ATTEMPTS = 2
 
     private const val ANR_PREFIX = "anr_"
+    private const val CRASH_PREFIX = "crash_"
     private const val LOG_TAIL_LINES = 300
     private const val LOG_TAIL_READ_BYTES = 64L * 1024
     private const val MAX_SYSTEM_TRACE_BYTES = 256 * 1024
@@ -86,23 +87,41 @@ object CrashReporter {
      * Writes the Java crash report (header + stack trace + recent log tail).
      * Best-effort: returns null if the report could not be written.
      */
-    fun saveJavaCrashReport(context: Context, throwable: Throwable, thread: Thread): File? {
-        return try {
-            val dir = resolveCrashDir(context)
-            val file = File(dir, "crash_${fileNameFormat.format(Date())}.log")
-            val logTail = readRecentLogTail()
-            val content = buildString {
-                append(LogManager.createCrashHeader(throwable))
-                appendLine("Thread: ${thread.name}")
-                appendLine()
-                appendLine("Stack Trace:")
-                appendLine(throwable.stackTraceToString())
-                appendReportTail(this, logTail, "End of Crash Report")
+    /**
+     * Shared write skeleton of the three save*Report functions: resolves the
+     * crash dir, formats the timestamped file name, builds content, writes it
+     * and returns the File — null on any failure (best-effort).
+     */
+    private inline fun writeReportFile(
+        context: Context,
+        prefix: String,
+        tailLabel: String?,
+        build: StringBuilder.() -> Unit
+    ): File? = try {
+        val file = File(resolveCrashDir(context), "$prefix${fileNameFormat.format(Date())}.log")
+        val content = buildString {
+            build()
+            if (tailLabel != null) {
+                appendReportTail(this, readRecentLogTail(), tailLabel)
             }
-            file.writeText(content)
-            file
-        } catch (e: Exception) {
-            null
+        }
+        file.writeText(content)
+        file
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Writes the Java crash report (header + stack trace + recent log tail).
+     * Best-effort: returns null if the report could not be written.
+     */
+    fun saveJavaCrashReport(context: Context, throwable: Throwable, thread: Thread): File? {
+        return writeReportFile(context, CRASH_PREFIX, "End of Crash Report") {
+            append(LogManager.createCrashHeader(throwable))
+            appendLine("Thread: ${thread.name}")
+            appendLine()
+            appendLine("Stack Trace:")
+            appendLine(throwable.stackTraceToString())
         }
     }
 
@@ -110,19 +129,9 @@ object CrashReporter {
      * Writes an ANR report captured by [MainThreadWatchdog].
      */
     fun saveAnrReport(context: Context, blockedMillis: Long, allThreadStacks: String): File? {
-        return try {
-            val dir = resolveCrashDir(context)
-            val file = File(dir, "$ANR_PREFIX${fileNameFormat.format(Date())}.log")
-            val logTail = readRecentLogTail()
-            val content = buildString {
-                append(LogManager.createAnrHeader(blockedMillis, "Watchdog"))
-                appendLine(allThreadStacks.trim())
-                appendReportTail(this, logTail, "End of ANR Report")
-            }
-            file.writeText(content)
-            file
-        } catch (e: Exception) {
-            null
+        return writeReportFile(context, ANR_PREFIX, "End of ANR Report") {
+            append(LogManager.createAnrHeader(blockedMillis, "Watchdog"))
+            appendLine(allThreadStacks.trim())
         }
     }
 
@@ -131,34 +140,26 @@ object CrashReporter {
      * surfaced by [ApplicationExitInfo], including its trace.
      */
     fun saveSystemExitReport(context: Context, exit: ApplicationExitInfo): File? {
-        return try {
-            val dir = resolveCrashDir(context)
-            val prefix = if (exit.reason == ApplicationExitInfo.REASON_ANR) ANR_PREFIX else "crash_"
-            val file = File(dir, "$prefix${fileNameFormat.format(Date())}.log")
+        val prefix = if (exit.reason == ApplicationExitInfo.REASON_ANR) ANR_PREFIX else CRASH_PREFIX
+        return writeReportFile(context, prefix, null) {
+            append(LogManager.createSystemExitHeader(exit))
             val trace = try {
                 exit.traceInputStream?.let { readBounded(it, MAX_SYSTEM_TRACE_BYTES) } ?: ""
             } catch (e: Exception) {
                 ""
             }
-            val content = buildString {
-                append(LogManager.createSystemExitHeader(exit))
-                if (trace.isNotBlank()) {
-                    appendLine("System Trace:")
-                    appendLine("================================================================================")
-                    append(trace.trim())
-                    appendLine()
-                } else {
-                    appendLine("(No system trace was captured for this exit.)")
-                }
+            if (trace.isNotBlank()) {
+                appendLine("System Trace:")
+                appendLine("================================================================================")
+                append(trace.trim())
                 appendLine()
-                appendLine("================================================================================")
-                appendLine("End of Report")
-                appendLine("================================================================================")
+            } else {
+                appendLine("(No system trace was captured for this exit.)")
             }
-            file.writeText(content)
-            file
-        } catch (e: Exception) {
-            null
+            appendLine()
+            appendLine("================================================================================")
+            appendLine("End of Report")
+            appendLine("================================================================================")
         }
     }
 
