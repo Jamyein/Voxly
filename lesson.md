@@ -350,3 +350,44 @@
 ## 68. `isNullOrEmpty()` 只定义在 `Array<T>?`/`CharSequence?`/`Collection?`/`Map?` 上——原始数组（`ByteArray?`/`IntArray?` 等）没有该扩展
 - 给 `AlbumArtOptionsSheet` 加封面尺寸 chip 时，对 `albumArt: ByteArray?` 写 `bytes.isNullOrEmpty()`，编译报 `Unresolved reference 'isNullOrEmpty'`：Kotlin stdlib 的 `isNullOrEmpty()` 覆盖 `Array<out T>?`、`CharSequence?`、`Collection<T>?`、`Map<K,V>?`，但**不覆盖原始类型数组**（ByteArray/IntArray/FloatArray… 的 null 版本）。改成 `bytes == null || bytes.isEmpty()` 后编译通过，且 else 分支里 `bytes` 智能转为非空（`ByteArray.isEmpty()` 是 stdlib 提供的成员扩展，可用）。
 - Rule: 对原始类型数组（ByteArray、IntArray、ShortArray 等）判空统一写 `x == null || x.isEmpty()`，不要想当然用 `isNullOrEmpty()`——编译器报 Unresolved 时先查目标类型是否属于该扩展的适用域（Array/CharSequence/Collection/Map），原始数组不属于。
+
+## 69. `git stash`（不带 -u）不包含未跟踪文件——验证"改动前基线"时混合状态会编译失败
+- 重构 ColorExtractor 拆分出未跟踪的新文件（M3EColorExtractor 等）后，想用 `git stash` 回退到 HEAD 验证既有测试失败是否为本次改动引入：stash 只回退了**已跟踪**文件的改动，三个新增文件留在工作区——而它们依赖已回退文件里的新成员（`ColorExtractor.extractPalette` 从 private 改 internal），于是"基线"编译直接失败，根本跑不到测试。真正的 pristine 状态需要 `git stash -u`（含未跟踪文件）。用 `-u` 重跑后确认：5 个测试失败（LightweightMetadataParser × 4 + TopLevelNavigation × 1）在 HEAD 上原样存在，与本次改动无关。
+- Rule: 任何"新增文件 + 修改已跟踪文件"的重构里，要验证改动前基线必须先 `git stash -u`（或提交）；不带 -u 的 stash 产生"新文件 × 旧代码"混合树，其编译失败不代表基线有问题，也不代表改动有问题——先想清楚树的状态再下结论（lesson #40/#48/#63 同族：错误归属判定）。
+
+## 70. `TextLayoutResult.size` 是 IntSize（布局尺寸），行数属性是 `lineCount`——用错导致运算符解析错误
+- 写歌词海报"自适应行数"测量器时，用 `layout?.size ?: 1` 想取每段歌词换行后的视觉行数，编译报 `Unresolved reference 'times' for operator '*'` 与 `'operator' modifier is required on 'fun <T> Comparable<T>.compareTo'`——`TextLayoutResult.size` 返回 `IntSize`（整个布局的像素尺寸），`IntSize * Float` 不存在、`Float + IntSize` 无 compareTo，错误列号指向后续运算行而非属性本身，极易误判。正确的行数属性是 `TextLayoutResult.lineCount`（换行后的视觉行数，softWrap 算多行）。
+- Rule: 需要"文本换行后的视觉行数"用 `TextLayoutResult.lineCount`；`size` 是 IntSize 只用于像素尺寸。编译报"运算符解析"错误且右操作数看起来是数字时，先查左操作数的真实类型是否混入了组件类型（IntSize/Offset/Dp 等值类），不要只看报错行。
+
+## 71. 整文件重写（write）后必须核对新代码全部需要的 import——旧文件的 import 不会自动保留
+- 用 write 重写 6 个海报模板 + 新建 2 个模板时，多个文件同时缺 `androidx.compose.ui.unit.sp`（`.sp` 扩展）、Neon 缺 `foundation.layout.size`、Typography 缺 `graphics.asImageBitmap`，一次编译爆出 ~18 个 `Unresolved reference`。根因：write 覆盖后 import 区只包含我手写的部分，而新代码里用了旧文件原本有、重写时遗漏的扩展/函数（`sp`/`size`/`asImageBitmap` 都是扩展，遗漏没有任何前期提示）。
+- Rule: 整文件重写后、编译前，对文件里用到的每一个"看起来像成员其实是被 import 的扩展"的符号（`.sp`、`.dp`、`asImageBitmap`、`toArgb`、`fillMaxWidth` 等）grep import 区；或重写时保留旧 import 区再增量增删。lesson #12 是"删 import 要 grep 使用"，本条是其镜像：**新增代码也要保证 import 完整**，一次编译的 Unresolved 清单就是核对清单。
+
+## 72. `ApplicationExitInfo` 是**顶层类** `android.app.ApplicationExitInfo`——不是文档里写的 `ActivityManager.ApplicationExitInfo` 嵌套类，`REASON_*` 常量也在它上面
+- 写崩溃捕获（`ActivityManager.getHistoricalProcessExitReasons` 后处理）时按 API 文档用 `android.app.ActivityManager.ApplicationExitInfo` 作参数类型、`ActivityManager.REASON_ANR` 取常量，编译报一串 `Unresolved reference 'ApplicationExitInfo'`/`REASON_ANR`/`traceInputStream`。javap 编译 SDK 的 android.jar 确认：`getHistoricalProcessExitReasons` 返回 `List<android.app.ApplicationExitInfo>`（**顶层类**，javap 无 `ActivityManager$ApplicationExitInfo`），`REASON_ANR/CRASH/CRASH_NATIVE`、`getReason/getTimestamp/getTraceInputStream/getDescription` 全在这个顶层类上。SDK 的公开 API stub 把某些文档标为嵌套的类拍平成顶层类。
+- Rule: 引用系统 API 的嵌套类/常量前，先 `javap -classpath <sdk>/platforms/android-<ver>/android.jar 外层类` 核对真实位置（嵌套类会显示为 `外层$内层`，顶层类没有）；`Unresolved reference` 指向文档声称的嵌套类时，查是否被拍平成顶层类（`android.app.Xxx`），并把相关常量一并移过去。同一个教训适用于 `REASON_*` 常量族（都在 `ApplicationExitInfo` 上而非 `ActivityManager`）。javap 不在 PATH 时用 JDK 全路径（`C:/Program Files/Java/jdk-*/bin/javap.exe`）。
+
+## 73. python 生成代码时，非 f-string 里的 `$占位符` 不会被替换——生成物里残留占位符，编译报 Unresolved reference
+- 用 python 给 LogManager 追加两个 header 函数，想把 80 个 `=` 的分隔线常量替换进去，写了普通字符串 `'''...appendLine("$sep")...'''`（不是 f-string）——python 原样输出 `"$sep"`，Kotlin 编译器报 `Unresolved reference 'sep'`，且同批一个提取边界 bug（oldText 含对象闭括号）还叠加了 `Syntax error: Expecting a top level declaration`。教训分两层：(1) python 字符串要变量替换必须用 f-string（或 `.replace`），写完 grep 生成物确认没有残留占位符再编译；(2) "提取代码块到 EOF + 追加"的边界计算要核对是否多带/少带闭括号。
+- Rule: 任何脚本生成/改写源码（python、sed、perl）后，编译前先 `grep -n "\$"`/搜索占位符残留、并读生成区域的首尾行核对括号配平（lesson #44 同族）；用 edit 工具反复失配的块（lesson #62）改用脚本时，替换逻辑本身也要验证产物，不能"换了个工具就默认正确"。
+
+## 75. x86_64 模拟器跑 arm64-only 的 split APK = ARM 翻译运行——冷启动/任何渲染都慢到假"冻结"，复现完全无效
+- 项目 ABI split 默认只产 arm64-v8a。Pixel AVD 是 x86_64，装了 arm64 APK 后全靠翻译层执行：应用冷启动（Hilt + TagLib JNI + 库扫描）本身就要十几秒，任何 activity 启动都伴随 "Sending oneway calls to frozen process" 假冻结警告。据此"复现"了海报冻结并二分到"渐变层冻结"——全是翻译噪音，误导了根因方向。改用 `-PbuildAbi=x86_64` 原生构建后，trivial/所有模板全部正常存活，证明模拟器根本不复现真机问题。
+- Rule: 用模拟器复现前先查 `getprop ro.product.cpu.abi` 与 APK 的 ABI（`unzip -l *.apk | grep lib/`）；arm64-only APK + x86_64 AVD = 翻译运行，冷启动时间/渲染性能失真，所有"冻结/卡顿"结论不可信。要么 `-PbuildAbi=x86_64` 重建原生 APK，要么干脆在真机复现。真机证据（用户 ANR：主线程 nSyncAndDrawFrame + RenderThread 99%）才可信。
+
+## 76. 真机 ANR：主线程卡 `HardwareRenderer.nSyncAndDrawFrame` + RenderThread 99% = 渲染路径持续重绘/慢帧叠加，不是组合或测量问题
+- 用户报进入歌词海报页卡死：ANR 堆栈主线程停在 `nSyncAndDrawFrame`（等待提交帧），CPU 采样 RenderThread 99% 持续 50s+。这判定渲染路径（hwui）问题，而非组合/布局：要么无限失效循环（每帧请求新帧），要么单帧渲染极慢叠加。本案例根因：`PosterCaptureBox` 在 `drawWithContent` 里**每帧**把整个海报（渐变/边框/多文本/Canvas）`GraphicsLayer.record` 进 layer 再 drawLayer——海报内容变重后，真机 GPU 每帧重录开销巨大，配合入场时有限的颜色动画帧 + LazyColumn 失效，慢帧叠加成 ANR（模拟器 swiftshader 宿主 CPU 快，不触发）。
+- Rule: 诊断"卡死"先看 ANR 堆栈里主线程在哪个阶段（MessageQueue=空闲/被消息阻塞；nSyncAndDrawFrame=渲染；组合/布局栈帧=Compose 阶段）。nSyncAndDrawFrame + RenderThread 高 CPU = 渲染路径：检查所有"draw 阶段每帧做重活"的代码（drawWithContent 里 record、blur、大渐变每帧重建），改为按需/惰性执行。**`GraphicsLayer.record` 只应在导出时按需调用一次，预览直接 drawContent**——"每帧录制"是性能地雷。另：`slowEffectsSpec()` 用 javap 确认是 SpringSpec（有限），排除"无限动画"假设；`RepeatableSpec` 也实现 `FiniteAnimationSpec`，不要只看返回类型就断定有限。
+
+## 77. draw 阶段读取 snapshot 状态（`drawWithContent` 内 `capture.exportScale`）会让渲染路径订阅组合状态
+- `PosterCaptureBox` 的 `drawWithContent` 里 `val scale = capture.exportScale`（`by mutableStateOf`）——draw 阶段读 snapshot 状态使 draw 节点订阅该状态；虽非本案例直接根因（该值从未被循环写入），但这是渲染路径上的隐式状态依赖，任何写入都会触发重绘。修复：状态在**组合期**读取，draw 用捕获的局部变量；需要响应式变化时把值作为**参数**传入（composable 参数变化 → 重组 → draw 重跑），draw 内零 snapshot 读取。
+- Rule: `drawWithContent`/`drawBehind` 等 draw 阶段 lambda 里不要直接读 snapshot 状态（delegate 属性）；要么组合期读进局部 val，要么作为参数传入。渲染路径的状态依赖是"无限重绘"类 bug 的温床。
+
+## 74. 崩溃捕捉页必须是"一次性"页面——ack 锚点要覆盖导致该报告的进程退出时间戳，且页面要有结构性的 isAlreadyShown 守卫
+- 用户反馈"崩溃捕捉页面应该是个一次性页面"。第一版把 `last_ack_ts` 锚在报告文件 mtime 上，存在两条重复展示路径：(1) watchdog 在进程存活期间就写了 ANR 报告（mtime 早于系统退出时间戳），系统退出检查 `exit.timestamp <= lastAck` 判定不成立，同一事件理论上可被再次转成报告再次弹出；(2) 已确认过的报告在 Activity 跨进程重建 / 任务恢复时还能再次 onCreate 展示。ack 只在文件 mtime 与 lastAck 之间取 max，没有覆盖"触发该报告的退出事件本身"。
+- Rule: 任何"展示一次即永久消费"的页面（崩溃报告、一次性公告、引导页），确认逻辑必须锚定到**触发事件的真实时间点**（崩溃页用 `max(lastAck, fileMtime, now)`——页面展示必然发生在事件之后，`now` 无条件覆盖导致该事件的退出时间戳），并且页面自身要有结构性守卫（`isAlreadyShown = processPending == null && lastAck >= reportMtime`，命中直接 `finish()`），不能只依赖"哪里清理了标记"。判断首次展示 vs 重复展示：有未消费的 pending 或从未 ack 过 → 首次展示；两者皆无 → 直接关闭。另注意进程内标志（AtomicBoolean）跨进程重建失效（同 AGENTS.md crash_page_attempts 教训），跨进程场景一律用持久化状态。
+
+## 78. "添加工作目录后 Files 页不显示数据"：目录选择集经 DataStore 异步同步 → 扫描决策/版本短路/目录页读旧值；骨架屏只在扫描管线内释放，取消即卡死
+- 用户报：添加白名单目录后 Files 页不显示数据，Albums/Artists 立即显示。根因三条叠加：(1) `LibraryScanViewModel._selectedDirectories` 只通过 DataStore 异步 collector 同步，而添加目录（`DirectoryManagementViewModel.addDirectory` → `WhitelistRepositoryImpl.addWhitelistDirectory`，同步发布 ✅）后 400ms 合并窗口内的扫描读到的是**旧值（空）**——`loadAudioFiles` 走全局扫描而非目录扫描，Files 目录页无卡片，而聚合器已渲染扫描结果（Albums/Artists 有数据）；(2) `shouldSkipScanForUnchangedMediaStore()` 的 SAF 旁路也读该异步集——新目录未同步时 MediaStore 版本号未变 → **跳过扫描**，新目录文件永不索引（lesson #14/#24 的版本短路误伤，只是判断源用错）；(3) `_isInitialLoad` 只在 `loadAudioFiles` 各分支内置 false、**不在 finally**，事件风暴（ON_RESUME + 设置监视器 FORCE + addDirectory）反复 `scanJob?.cancel()` 取消在途扫描时 `CancellationException` 重抛、骨架屏卡死，而部分扫描结果已渲染。
+- 最终落地形态（方案 A）：扫描协调整体下沉到数据层 `LibraryRepositoryImpl`（application scope，消费事件总线/合并/版本短路/初始加载信号）；`AudioFileScanner` 增加 `directoryFiles`/`sortedDirectoryFiles` app-scope Eagerly 派生（lesson #29 模式）；`SelectedDirectory` 镜像类删除、全项目统一 `WhitelistDirectory`；VM 变纯透传。零副本 + 全派生后，目录添加/移除/冷启动四场景在模拟器端到端验证通过。
+- Rule: **目录选择集必须以"同步发布的仓库"为唯一事实源**（`WhitelistRepository.getWhitelistDirectories()` 在 add/remove 时同步 publish，DataStore collector 只是回退）——扫描决策、版本短路旁路、目录页渲染全部从它读（`getWhitelistDirectoriesOnce()` 同步 API），绝不要经异步 DataStore 同步的副本做任何决策；**骨架屏等"有内容"门控必须跟数据就绪而非扫描完成**（`filteredAllAudios` 非空即释放 + `loadAudioFiles`/`launchDirectoryScan` 的 finally 释放），取消/异常也不能让骨架屏盖住已渲染数据。改完在模拟器上验证四件事：添加目录后目录卡片立即出现、版本短路在有白名单时被旁路、移除目录后回到 ALL 页、骨架屏在扫描取消时不卡死。

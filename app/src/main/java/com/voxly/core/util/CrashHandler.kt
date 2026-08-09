@@ -1,18 +1,24 @@
 package com.voxly.core.util
 
-import android.os.Environment
+import android.content.Context
 import timber.log.Timber
-import java.io.File
-import java.io.FileWriter
-import java.io.PrintWriter
-import java.io.StringWriter
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-class CrashHandler : Thread.UncaughtExceptionHandler {
+/**
+ * Global uncaught-exception handler.
+ *
+ * On a crash: logs to Timber, saves the report, records a persistent pending marker
+ * (so the page also surfaces next launch if it cannot be shown now), launches the
+ * crash page, then kills the process after a short delay — the main thread is dead,
+ * so the crash page has to be recreated by the system in a fresh process.
+ *
+ * Falls back to the default handler (system "keeps stopping" dialog) when the report
+ * cannot be saved or the page is already being shown (recursive crash), to avoid an
+ * infinite crash-page loop.
+ */
+class CrashHandler(
+    private val appContext: Context
+) : Thread.UncaughtExceptionHandler {
 
-    private val dateTimeFormat = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.getDefault())
     private val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
@@ -20,68 +26,24 @@ class CrashHandler : Thread.UncaughtExceptionHandler {
             throwable,
             "Uncaught exception thread=${thread.name} id=${thread.threadId()}"
         )
-        if (LogManager.isCrashReportingEnabled) {
-            saveCrashReport(throwable)
+        try {
+            if (LogManager.isCrashReportingEnabled) {
+                val reportFile = CrashReporter.saveJavaCrashReport(appContext, throwable, thread)
+                if (reportFile != null &&
+                    CrashReporter.tryBeginShowingCrashPage() &&
+                    CrashReporter.shouldLaunchCrashPage(appContext)
+                ) {
+                    CrashReporter.recordPending(appContext, reportFile, CrashReportType.JAVA_CRASH)
+                    CrashReporter.launchCrashPage(appContext, reportFile, CrashReportType.JAVA_CRASH)
+                    // Let the startActivity binder transaction land, then die so
+                    // system_server recreates the crash page in a fresh process.
+                    CrashReporter.killProcessAfterDelay()
+                    return
+                }
+            }
+        } catch (t: Throwable) {
+            Timber.e(t, "Crash handler failed")
         }
-
         defaultHandler?.uncaughtException(thread, throwable)
     }
-
-    private fun saveCrashReport(throwable: Throwable) {
-        try {
-            val timestamp = dateTimeFormat.format(Date())
-            val fileName = "crash_${timestamp}.log"
-
-            val crashDir = runCatching {
-                LogManager.getCrashDirectory()
-            }.getOrElse {
-                File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-                    "crashes"
-                )
-            }.apply {
-                if (!exists()) mkdirs()
-            }
-
-            val crashFile = File(crashDir, fileName)
-
-            FileWriter(crashFile).use { writer ->
-                writer.append(LogManager.createCrashHeader(throwable))
-                writer.appendLine()
-
-                val stringWriter = StringWriter()
-                val printWriter = PrintWriter(stringWriter)
-                throwable.printStackTrace(printWriter)
-
-                writer.append("Stack Trace:")
-                writer.appendLine()
-                writer.append(stringWriter.toString())
-                writer.appendLine()
-                writer.appendLine()
-                writer.appendLine("================================================================================")
-                writer.appendLine("End of Crash Report")
-                writer.appendLine("================================================================================")
-            }
-
-            Timber.e("Crash report saved to: ${crashFile.absolutePath}")
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to save crash report: ${e.message}")
-        }
-    }
-
-    fun getCrashReports(): List<File> {
-        return LogManager.getCrashFiles()
-    }
-
-    fun clearAllCrashReports(): Int {
-        var deletedCount = 0
-        getCrashReports().forEach { file ->
-            if (file.delete()) deletedCount++
-        }
-        return deletedCount
-    }
-}
-
-fun logCrash(tag: String, message: String, throwable: Throwable) {
-    Timber.e("[$tag] $message", throwable)
 }

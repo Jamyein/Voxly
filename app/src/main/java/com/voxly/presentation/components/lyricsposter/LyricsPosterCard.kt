@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 fun LyricsPosterCard(
     title: String,
     artist: String,
+    album: String,
     albumArt: Bitmap?,
     lyrics: List<String>,
     config: PosterConfig,
@@ -42,6 +43,7 @@ fun LyricsPosterCard(
         PosterStyle.CARD -> LyricsPosterCardClassic(
             title = title,
             artist = artist,
+            album = album,
             albumArt = albumArt,
             lyrics = lyrics,
             config = config,
@@ -50,6 +52,7 @@ fun LyricsPosterCard(
         PosterStyle.IMMERSIVE -> LyricsPosterCardImmersive(
             title = title,
             artist = artist,
+            album = album,
             albumArt = albumArt,
             lyrics = lyrics,
             config = config,
@@ -58,6 +61,7 @@ fun LyricsPosterCard(
         PosterStyle.TYPOGRAPHY -> LyricsPosterCardTypography(
             title = title,
             artist = artist,
+            album = album,
             albumArt = albumArt,
             lyrics = lyrics,
             config = config,
@@ -66,6 +70,25 @@ fun LyricsPosterCard(
         PosterStyle.COLLAGE -> LyricsPosterCardCollage(
             title = title,
             artist = artist,
+            album = album,
+            albumArt = albumArt,
+            lyrics = lyrics,
+            config = config,
+            modifier = modifier
+        )
+        PosterStyle.NEON -> LyricsPosterCardNeon(
+            title = title,
+            artist = artist,
+            album = album,
+            albumArt = albumArt,
+            lyrics = lyrics,
+            config = config,
+            modifier = modifier
+        )
+        PosterStyle.EDITORIAL -> LyricsPosterCardEditorial(
+            title = title,
+            artist = artist,
+            album = album,
             albumArt = albumArt,
             lyrics = lyrics,
             config = config,
@@ -87,21 +110,24 @@ fun LyricsPosterCard(
 fun LyricsPosterCardWithBlurBackground(
     title: String,
     artist: String,
+    album: String,
     albumArt: Bitmap?,
     lyrics: List<String>,
     config: PosterConfig,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gradientColors: List<Color>? = null
 ) {
     val isBlurredCoverTheme = config.colorTheme == PosterColorTheme.BLURRED_COVER
     val isGradientTheme = config.colorTheme == PosterColorTheme.GRADIENT
 
-    // 为渐变色主题生成随机渐变色和方向 - 使用 LaunchedEffect 在后台执行
+    // 为渐变色主题生成随机渐变色和方向 - 使用 LaunchedEffect 在后台执行。
+    // 渐变颜色只依赖封面图本身（与主题无关），由调用方预提取后传入，避免每次切主题重复跑 Palette。
     var gradientBrush by remember { mutableStateOf<Brush?>(null) }
     
-    LaunchedEffect(albumArt, config.colorTheme) {
-        if (isGradientTheme && albumArt != null) {
-            val allColors = ColorExtractor.extractAllColorsSuspend(albumArt)
-            if (allColors.size >= 2) {
+    LaunchedEffect(albumArt, gradientColors) {
+        if (isGradientTheme && (gradientColors != null || albumArt != null)) {
+            val allColors = gradientColors ?: albumArt?.let { ColorExtractor.extractAllColorsSuspend(it) }
+            if (allColors != null && allColors.size >= 2) {
                 val shuffled = allColors.shuffled()
                 val colorCount = Random.nextInt(2, 4)
                 val selectedColors = shuffled.take(colorCount)
@@ -176,6 +202,7 @@ fun LyricsPosterCardWithBlurBackground(
         LyricsPosterCard(
             title = title,
             artist = artist,
+            album = album,
             albumArt = albumArt,
             lyrics = lyrics,
             config = config,

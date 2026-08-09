@@ -72,7 +72,7 @@ class LogViewerViewModel @Inject constructor() : ViewModel() {
                         file = file,
                         size = LogManager.formatLogSize(file.length()),
                         lastModified = dateFormat.format(Date(file.lastModified())),
-                        isCrash = file.name.startsWith("crash_")
+                        isCrash = file.name.startsWith("crash_") || file.name.startsWith("anr_")
                     )
                 }
 

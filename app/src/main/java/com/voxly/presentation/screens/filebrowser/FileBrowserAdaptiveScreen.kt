@@ -80,7 +80,6 @@ import com.voxly.presentation.viewmodel.LibraryScanViewModel
 import com.voxly.presentation.viewmodel.LibrarySettingsViewModel
 import com.voxly.presentation.viewmodel.LibraryViewModel
 import com.voxly.presentation.viewmodel.MetadataEditorViewModel
-import com.voxly.presentation.viewmodel.SelectedDirectory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -337,7 +336,7 @@ private fun FileBrowserListPane(
     effectiveRootTab: RootTab,
     hasWhitelistDirectories: Boolean,
     displayedFiles: List<AudioFile>,
-    selectedDirectories: List<com.voxly.presentation.viewmodel.SelectedDirectory>,
+    selectedDirectories: List<com.voxly.domain.model.WhitelistDirectory>,
     directoryFiles: Map<String, List<AudioFile>>,
     isRefreshing: Boolean,
     isInitialLoad: Boolean,

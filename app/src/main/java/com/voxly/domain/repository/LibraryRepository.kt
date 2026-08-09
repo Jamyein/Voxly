@@ -77,4 +77,30 @@ interface LibraryRepository {
      * Should be called once at app startup.
      */
     fun startWatchingSettings()
+
+    // ─── Scan coordination (data-layer owner) ──────────────
+
+    /** Directories currently being scanned (URI set) — drives per-dir loading UI. */
+    val directoryLoadingState: StateFlow<Set<String>>
+
+    /**
+     * True until the library has settled once (first scan finished or data
+     * rendered). UI must follow this, not the scan pipeline (lesson #28): it is
+     * released on data readiness AND in scan finally blocks, so a cancelled /
+     * failed scan can never leave a screen stuck on its skeleton.
+     */
+    val isInitialLoad: StateFlow<Boolean>
+
+    /** Cold-start entry: request the initial snapshot-check scan. */
+    fun initializeApp()
+
+    /**
+     * Incremental refresh on activity resume. Throttled; SAF whitelist dirs
+     * have no change notification, so resume stays the guaranteed purge point
+     * (lesson #14).
+     */
+    fun refreshOnResume()
+
+    /** Incremental scan of a single whitelist directory (directory-content pull-to-refresh). */
+    fun refreshDirectoryIncremental(directoryUri: String)
 }

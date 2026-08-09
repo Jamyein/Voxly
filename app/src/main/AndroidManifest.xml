@@ -49,8 +49,7 @@
                 android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
                 android:value="androidx.appcompat.app.AppLocalesMetadataHolderService" />
         </service>
-
-        <activity
+<activity
             android:name=".presentation.MainActivity"
             android:exported="true"
             android:enableOnBackInvokedCallback="true"
@@ -73,6 +72,17 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Crash / freeze report page: launched by CrashHandler and on cold start
+             after an ANR or native crash. Kept out of recents so it does not linger
+             in the task switcher after the user exits it. -->
+        <activity
+            android:name=".presentation.screens.crash.CrashReportActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:enableOnBackInvokedCallback="true"
+            android:configChanges="locale|layoutDirection"
+            android:theme="@style/Theme.MP3TagAndroid" />
 
     </application>
 

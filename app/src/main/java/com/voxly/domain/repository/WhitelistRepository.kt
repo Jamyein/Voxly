@@ -5,7 +5,13 @@ import kotlinx.coroutines.flow.Flow
 
 interface WhitelistRepository {
     fun getWhitelistDirectories(): Flow<List<WhitelistDirectory>>
-    
+
+    /** Current whitelist directories read synchronously (no suspension). The
+     *  repository publishes every add/remove synchronously, so this is the
+     *  race-free source for scan decisions and the MediaStore version
+     *  short-circuit (lesson #24). */
+    fun getWhitelistDirectoriesOnce(): List<WhitelistDirectory>
+
     fun getBlacklistDirectories(): Flow<List<WhitelistDirectory>>
     
     fun getValidWhitelistPaths(): Flow<List<String>>

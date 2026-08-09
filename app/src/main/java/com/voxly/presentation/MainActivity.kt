@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.voxly.core.util.CrashReporter
 import com.voxly.presentation.navigation.MP3TagNavHost
 import com.voxly.presentation.theme.MP3TagTheme
 import com.voxly.presentation.viewmodel.LibraryScanViewModel
@@ -43,6 +44,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // A previous run ended in a crash/freeze we could not surface inline (ANR,
+        // native crash, or a Java crash while backgrounded): show the report page
+        // instead of the normal UI, then finish this activity.
+        CrashReporter.consumePendingReport()?.let { pending ->
+            CrashReporter.launchCrashPage(this, pending.file, pending.type)
+            finish()
+            return
+        }
 
         val splashScreen = installSplashScreen()
 

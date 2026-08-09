@@ -6,9 +6,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.RoundedPolygon
 import com.voxly.presentation.theme.ExpressiveShapes
 
 /**
@@ -18,7 +21,9 @@ enum class PosterStyle {
     CARD,           // 卡片风格（默认，向后兼容）
     IMMERSIVE,      // 全屏沉浸式
     TYPOGRAPHY,     // 极简文字主导
-    COLLAGE         // 网格拼贴
+    COLLAGE,        // 网格拼贴
+    NEON,           // 霓虹：深色底 + 渐变文字 + 辉光
+    EDITORIAL       // 杂志：封面出血 + 大标题 + 规则线
 }
 
 /**
@@ -80,24 +85,27 @@ enum class PosterShape {
     GEM;             // 宝石
     
     /**
-     * 转换为 Compose Shape
+     * 转换为 Compose Shape（含 Material3 Expressive 多边形形状）。
+     *
+     * 注意：Expressive 分支的 [RoundedPolygon.toShape] 是 @Composable（内部自行 remember），
+     * 调用方直接调用即可，不要包进 remember {}（lesson #45）。
      */
-    fun toComposeShape(): Shape {
+    @Composable
+    fun toShape(): Shape {
         return when (this) {
             ROUNDED_16 -> RoundedCornerShape(16.dp)
             ROUNDED_28 -> ExpressiveShapes.ExtraLarge
             CIRCLE -> CircleShape
             SQUARE -> RoundedCornerShape(0.dp)
-            // Material3 Expressive 形状 - 这些需要通过其他方式处理
-            // 在 Canvas 绘制时使用 toRoundedPolygon()
-            else -> RoundedCornerShape(16.dp) // 默认回退
+            // Material3 Expressive 多边形形状
+            else -> toRoundedPolygon()?.toShape() ?: RoundedCornerShape(16.dp)
         }
     }
-    
+
     /**
      * 获取 Material3 Expressive RoundedPolygon（仅对 Expressive 形状有效）
      */
-    fun toRoundedPolygon(): androidx.graphics.shapes.RoundedPolygon? {
+    private fun toRoundedPolygon(): RoundedPolygon? {
         return when (this) {
             SUNNY -> MaterialShapes.Sunny
             COOKIE_9_SIDED -> MaterialShapes.Cookie9Sided
@@ -111,16 +119,6 @@ enum class PosterShape {
             GEM -> MaterialShapes.Gem
             else -> null
         }
-    }
-    
-    /**
-     * 判断是否为 Material3 Expressive 形状
-     */
-    fun isExpressiveShape(): Boolean {
-        return this in setOf(
-            SUNNY, COOKIE_9_SIDED, SOFT_BURST, OVAL, HEXAGON, 
-            DIAMOND, PILL, HEART, FLOWER, GEM
-        )
     }
     
     /**
@@ -201,38 +199,5 @@ data class PosterConfig(
         // 验证参数范围
         require(fontSizeScale in 0.5f..1.5f) { "fontSizeScale 必须在 0.5f 到 1.5f 之间" }
         require(lineSpacingMultiplier in 1.2f..1.6f) { "lineSpacingMultiplier 必须在 1.2f 到 1.6f 之间" }
-    }
-    
-    /**
-     * 创建副本并更新指定字段
-     */
-    fun copyWith(
-        style: PosterStyle? = null,
-        coverShape: PosterShape? = null,
-        colorTheme: PosterColorTheme? = null,
-        customBackgroundColor: Color? = null,
-        customContentColor: Color? = null,
-        fontWeight: PosterFontWeight? = null,
-        fontSizeScale: Float? = null,
-        lyricsAlignment: LyricsAlignment? = null,
-        watermarkPosition: WatermarkPosition? = null,
-        lineSpacingMultiplier: Float? = null,
-        showWatermark: Boolean? = null,
-        enableAutoTextColor: Boolean? = null
-    ): PosterConfig {
-        return PosterConfig(
-            style = style ?: this.style,
-            coverShape = coverShape ?: this.coverShape,
-            colorTheme = colorTheme ?: this.colorTheme,
-            customBackgroundColor = customBackgroundColor ?: this.customBackgroundColor,
-            customContentColor = customContentColor ?: this.customContentColor,
-            fontWeight = fontWeight ?: this.fontWeight,
-            fontSizeScale = fontSizeScale ?: this.fontSizeScale,
-            lyricsAlignment = lyricsAlignment ?: this.lyricsAlignment,
-            watermarkPosition = watermarkPosition ?: this.watermarkPosition,
-            lineSpacingMultiplier = lineSpacingMultiplier ?: this.lineSpacingMultiplier,
-            showWatermark = showWatermark ?: this.showWatermark,
-            enableAutoTextColor = enableAutoTextColor ?: this.enableAutoTextColor
-        )
     }
 }

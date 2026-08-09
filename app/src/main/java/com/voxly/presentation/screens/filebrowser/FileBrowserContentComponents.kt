@@ -30,13 +30,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.voxly.R
 import com.voxly.domain.model.AudioFile
+import com.voxly.domain.model.WhitelistDirectory
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.components.RoleGradientBadge
 import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.rememberRoleAccentAt
 import com.voxly.presentation.theme.VoxlyStyles
-import com.voxly.presentation.viewmodel.SelectedDirectory
 
 /**
  * Top app bar for selection mode.
@@ -100,7 +100,7 @@ fun SelectionTopBar(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DirectoryOverviewContent(
-    directories: List<SelectedDirectory>,
+    directories: List<WhitelistDirectory>,
     directoryFiles: Map<String, List<AudioFile>>,
     onOpenDirectory: (String, String) -> Unit,
     isRefreshing: Boolean,
@@ -276,7 +276,7 @@ fun ErrorContent(message: String) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
 fun DirectoryItem(
-    directory: SelectedDirectory,
+    directory: WhitelistDirectory,
     fileCount: Int,
     index: Int,
     onClick: () -> Unit,

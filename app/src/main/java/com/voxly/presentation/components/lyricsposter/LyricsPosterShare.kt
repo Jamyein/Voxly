@@ -21,8 +21,20 @@ import timber.log.Timber
  */
 object LyricsPosterShare {
 
-    private const val POSTER_FILE_NAME = "lyrics_poster.png"
     private const val POSTER_FOLDER = "lyrics_posters"
+
+    /**
+     * 导出格式选项。
+     */
+    enum class PosterExportFormat(val displayName: String, val fileExtension: String, val mimeType: String) {
+        PNG("PNG", "png", "image/png"),
+        JPEG("JPEG", "jpg", "image/jpeg");
+
+        fun toBitmapFormat(): Bitmap.CompressFormat = when (this) {
+            PNG -> Bitmap.CompressFormat.PNG
+            JPEG -> Bitmap.CompressFormat.JPEG
+        }
+    }
 
     /**
      * Shares a lyrics poster bitmap to other apps with image preview.
@@ -30,14 +42,22 @@ object LyricsPosterShare {
      * @param context Android context
      * @param bitmap The poster bitmap to share
      * @param title Song title for naming the share
+     * @param format Export format (PNG / JPEG)
+     * @param quality Compression quality (0-100); JPEG 建议 90
      */
-    fun sharePoster(context: Context, bitmap: Bitmap, title: String) {
+    fun sharePoster(
+        context: Context,
+        bitmap: Bitmap,
+        title: String,
+        format: PosterExportFormat = PosterExportFormat.PNG,
+        quality: Int = 100
+    ) {
         // Save full resolution image
-        val posterFile = saveBitmapToCache(context, bitmap, title, POSTER_FILE_NAME)
+        val posterFile = saveBitmapToCache(context, bitmap, title, "lyrics_poster.${format.fileExtension}", format, quality)
         val posterUri = getUriForFile(context, posterFile)
 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
+            type = format.mimeType
 
             // Set the main image to share
             putExtra(Intent.EXTRA_STREAM, posterUri)
@@ -67,7 +87,14 @@ object LyricsPosterShare {
     /**
      * Saves bitmap to cache directory.
      */
-    private fun saveBitmapToCache(context: Context, bitmap: Bitmap, title: String, fileName: String): File {
+    private fun saveBitmapToCache(
+        context: Context,
+        bitmap: Bitmap,
+        title: String,
+        fileName: String,
+        format: PosterExportFormat,
+        quality: Int
+    ): File {
         val cacheDir = File(context.cacheDir, POSTER_FOLDER)
         if (!cacheDir.exists()) {
             cacheDir.mkdirs()
@@ -78,7 +105,7 @@ object LyricsPosterShare {
         val file = File(cacheDir, finalFileName)
 
         FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            bitmap.compress(format.toBitmapFormat(), quality, out)
         }
 
         return file
@@ -101,22 +128,26 @@ object LyricsPosterShare {
      * @param context Android context
      * @param bitmap The poster bitmap to save
      * @param title Song title for naming the file
+     * @param format Export format (PNG / JPEG)
+     * @param quality Compression quality (0-100); JPEG 建议 90
      * @param onSaved Callback with the saved file URI (null if failed)
      */
     fun savePosterToGallery(
         context: Context,
         bitmap: Bitmap,
         title: String,
+        format: PosterExportFormat = PosterExportFormat.PNG,
+        quality: Int = 100,
         onSaved: (Uri?) -> Unit
     ) {
         try {
             val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9\\u4e00-\\u9fa5]"), "_").take(30)
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            val fileName = "${sanitizedTitle}_$timeStamp.png"
+            val fileName = "${sanitizedTitle}_$timeStamp.${format.fileExtension}"
 
             val contentValues = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Voxly")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
@@ -128,7 +159,7 @@ object LyricsPosterShare {
 
             uri?.let { imageUri ->
                 context.contentResolver.openOutputStream(imageUri)?.use { outputStream ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                    bitmap.compress(format.toBitmapFormat(), quality, outputStream)
                 }
 
                 contentValues.clear()

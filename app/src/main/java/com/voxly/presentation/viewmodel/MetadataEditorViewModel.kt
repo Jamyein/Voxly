@@ -25,8 +25,8 @@ import com.voxly.domain.repository.ReplayGainRepository
 import com.voxly.domain.repository.RecentEditsRepository
 import com.voxly.domain.usecase.ApplyOnlineMetadataUseCase
 import com.voxly.domain.usecase.SaveMetadataUseCase
-import com.voxly.presentation.components.lyricsposter.ColorExtractor
-import com.voxly.presentation.components.lyricsposter.ColorExtractor.M3EColors
+import com.voxly.presentation.components.lyricsposter.M3EColorExtractor
+import com.voxly.presentation.components.lyricsposter.M3EColorExtractor.M3EColors
 import com.voxly.presentation.navigation.MetadataEditor
 import com.voxly.presentation.ui.rotateJpegBytes
 import androidx.compose.ui.graphics.Color
@@ -391,7 +391,7 @@ class MetadataEditorViewModel @AssistedInject constructor(
 
                 // Extract M3E color scheme using BitmapFactory with software bitmap config
                 // inPreferredConfig = ARGB_8888 ensures software bitmap for Palette pixel access
-                val colors = ColorExtractor.extractM3EColorsFromBytes(bytes, 200)
+                val colors = M3EColorExtractor.extractM3EColorsFromBytes(bytes, 200)
                 _m3eColors.update { colors }
             }
             _isM3eColorsResolved.update { true }
@@ -496,7 +496,7 @@ class MetadataEditorViewModel @AssistedInject constructor(
         setEditedMetadata(updatedMetadata)
 
         viewModelScope.launch(Dispatchers.Default) {
-            val colors = albumArtBytes?.let { ColorExtractor.extractM3EColorsFromBytes(it, 200) }
+            val colors = albumArtBytes?.let { M3EColorExtractor.extractM3EColorsFromBytes(it, 200) }
             _m3eColors.update { colors }
             _isM3eColorsResolved.update { true }
         }

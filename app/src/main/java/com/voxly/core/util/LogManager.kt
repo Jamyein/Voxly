@@ -14,6 +14,7 @@ object LogManager {
     private const val CRASH_DIR = "crashes"
     private const val LOG_PREFIX = "voxly_"
     private const val CRASH_PREFIX = "crash_"
+    private const val ANR_PREFIX = "anr_"
     private const val LOG_EXTENSION = ".log"
     private const val MAX_LOG_AGE_DAYS = 7L
     const val MAX_LOG_FILE_SIZE = 5 * 1024 * 1024L
@@ -58,7 +59,7 @@ object LogManager {
     fun getCrashFiles(): List<File> {
         return crashDir.listFiles { file ->
             file.isFile &&
-            file.name.startsWith(CRASH_PREFIX) &&
+            (file.name.startsWith(CRASH_PREFIX) || file.name.startsWith(ANR_PREFIX)) &&
             file.name.endsWith(LOG_EXTENSION)
         }?.sortedByDescending { it.lastModified() } ?: emptyList()
     }
@@ -175,6 +176,43 @@ object LogManager {
             appendLine("Date: ${dateTimeFormat.format(Date())}")
             appendLine("Exception: ${throwable.javaClass.name}")
             appendLine("Message: ${throwable.message ?: "No message"}")
+            appendLine("================================================================================")
+            appendLine()
+        }
+    }
+
+    /** Header for an ANR report captured by the freeze watchdog or the system. */
+    fun createAnrHeader(blockedMillis: Long, source: String): String {
+        val deviceInfo = android.os.Build.MODEL ?: "Unknown"
+        val osVersion = android.os.Build.VERSION.RELEASE ?: "Unknown"
+        val appVersion = BuildConfig.VERSION_NAME
+
+        return buildString {
+            appendLine("================================================================================")
+            appendLine("Voxly ANR Report")
+            appendLine("Version: $appVersion")
+            appendLine("Device: ${android.os.Build.MANUFACTURER}/${deviceInfo}/${android.os.Build.DEVICE}:$osVersion/${android.os.Build.VERSION.SDK_INT}")
+            appendLine("Date: ${dateTimeFormat.format(Date())}")
+            appendLine("Source: $source")
+            appendLine("Main thread blocked for: ${String.format(Locale.US, "%.1f", blockedMillis / 1000.0)} s")
+            appendLine("================================================================================")
+            appendLine()
+        }
+    }
+
+    /** Header for a report derived from a system-confirmed process exit (ANR / native crash). */
+    fun createSystemExitHeader(exit: android.app.ApplicationExitInfo): String {
+        val deviceInfo = android.os.Build.MODEL ?: "Unknown"
+        val osVersion = android.os.Build.VERSION.RELEASE ?: "Unknown"
+        val appVersion = BuildConfig.VERSION_NAME
+
+        return buildString {
+            appendLine("================================================================================")
+            appendLine("Voxly Process Exit Report")
+            appendLine("Version: $appVersion")
+            appendLine("Device: ${android.os.Build.MANUFACTURER}/${deviceInfo}/${android.os.Build.DEVICE}:$osVersion/${android.os.Build.VERSION.SDK_INT}")
+            appendLine("Date: ${dateTimeFormat.format(Date())}")
+            appendLine("Exit reason: ${exit.reason} (${exit.description})")
             appendLine("================================================================================")
             appendLine()
         }

@@ -480,6 +480,21 @@
     <string name="log_viewer_section_logs">Log Files</string>
     <string name="log_viewer_section_crash">Crash Reports</string>
 
+    <!-- Crash / freeze report page -->
+    <string name="crash_page_title_crash">App Crashed</string>
+    <string name="crash_page_title_anr">App Not Responding</string>
+    <string name="crash_page_subtitle_crash">Voxly stopped unexpectedly. Here is the crash report — copy it, share it, or export the report file.</string>
+    <string name="crash_page_subtitle_anr">Voxly became unresponsive and was restarted. Here is what the app was doing when it froze.</string>
+    <string name="crash_page_copy">Copy</string>
+    <string name="crash_page_copied">Crash report copied to clipboard</string>
+    <string name="crash_page_share">Share</string>
+    <string name="crash_page_share_subject">Voxly Crash Report</string>
+    <string name="crash_page_export">Export</string>
+    <string name="crash_page_export_failed">Failed to export crash report</string>
+    <string name="crash_page_restart">Restart App</string>
+    <string name="crash_page_exit">Exit</string>
+    <string name="crash_page_no_report">No crash report available.</string>
+
     <!-- Dialogs -->
     <string name="dialog_close">Close</string>
     <string name="dialog_confirm">Confirm</string>

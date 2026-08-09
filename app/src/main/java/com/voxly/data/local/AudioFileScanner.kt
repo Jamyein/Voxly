@@ -17,6 +17,8 @@ import com.voxly.domain.model.AlbumGroup
 import com.voxly.domain.model.ArtistGroup
 import com.voxly.domain.model.ArtistListItemState
 import com.voxly.domain.model.AudioFile
+import com.voxly.domain.model.WhitelistDirectory
+import com.voxly.domain.repository.WhitelistRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,7 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
 import java.text.Collator
+import java.util.LinkedHashMap
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -89,7 +92,10 @@ class AudioFileScanner @Inject constructor(
     private val globalScanStrategy: com.voxly.data.local.scanner.GlobalScanStrategy,
     private val incrementalScanStrategy: com.voxly.data.local.scanner.IncrementalScanStrategy,
     private val directoryScanStrategy: com.voxly.data.local.scanner.DirectoryScanStrategy,
-    private val fileProcessor: com.voxly.data.local.scanner.FileProcessor
+    private val fileProcessor: com.voxly.data.local.scanner.FileProcessor,
+    // Synchronously-published whitelist selection (lesson #24) — the single
+    // authority for directory-scoped display projections.
+    private val whitelistRepository: WhitelistRepository
 ) {
     companion object {
         private const val TAG = "AudioFileScanner"
@@ -173,6 +179,43 @@ class AudioFileScanner @Inject constructor(
             scope = applicationScope,
             started = SharingStarted.Eagerly,
             initialValue = emptyList()
+        )
+
+    /**
+     * Files grouped by the selected (whitelist) directories — the single
+     * source for the Files page's DIRECTORIES tab and the directory-content
+     * page. Derived from [filteredAllAudios] + the [WhitelistRepository], which
+     * publishes every add/remove synchronously (lesson #24), so a just-added
+     * directory appears here without an async-sync race. App-scope Eagerly
+     * (lesson #29): hot before navigation, no per-tab recompute, no
+     * empty-initial-frame flash — there is no VM-side mirror to go stale.
+     */
+    val directoryFiles: StateFlow<Map<String, List<AudioFile>>> = combine(
+        filteredAllAudios,
+        whitelistRepository.getWhitelistDirectories()
+    ) { audios, dirs ->
+        groupFilesBySelectedDirectory(audios, dirs)
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = applicationScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyMap()
+        )
+
+    /** Directory contents sorted by the persisted directory-file sort option. */
+    val sortedDirectoryFiles: StateFlow<Map<String, List<AudioFile>>> = combine(
+        directoryFiles,
+        uiStateDataStore.directoryFileSortOption
+    ) { filesByDirectory, sortOption ->
+        val option = sortOption.toDirFileSortOption()
+        filesByDirectory.mapValues { (_, files) -> sortAudioFiles(files, option) }
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = applicationScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyMap()
         )
 
     /**
@@ -446,5 +489,73 @@ fun toFileSortOption(value: String): FileSortOption {
         FileSortOption.valueOf(value)
     } catch (_: IllegalArgumentException) {
         FileSortOption.NAME_ASC
+    }
+}
+
+/**
+ * Groups a library into the selected (whitelist) directories. Shared by the
+ * display projection ([AudioFileScanner.directoryFiles]) and the scan
+ * coordinator (per-directory file counts). Longest path first so nested dirs
+ * match their most specific parent; every selected dir appears (possibly
+ * empty list) so the Files page always shows a card per directory.
+ */
+internal fun groupFilesBySelectedDirectory(
+    files: List<AudioFile>,
+    directories: List<WhitelistDirectory>
+): Map<String, List<AudioFile>> {
+    val normalizedDirectories = directories.map {
+        NormalizedDirectory(
+            uri = it.uri,
+            path = it.path.trimEnd('/', '\\')
+        )
+    }.sortedByDescending { it.path.length }
+
+    val groupedFiles = LinkedHashMap<String, MutableList<AudioFile>>(normalizedDirectories.size)
+    normalizedDirectories.forEach { groupedFiles[it.uri] = mutableListOf() }
+
+    files.forEach { file ->
+        val normalizedFilePath = file.path.trimEnd('/', '\\')
+        val matchedDirectory = normalizedDirectories.firstOrNull { directory ->
+            normalizedFilePath == directory.path ||
+                normalizedFilePath.startsWith("${directory.path}/") ||
+                normalizedFilePath.startsWith("${directory.path}\\")
+        }
+
+        if (matchedDirectory != null) {
+            groupedFiles.getValue(matchedDirectory.uri).add(file)
+        }
+    }
+
+    return groupedFiles.mapValues { (_, grouped) -> grouped.toList() }
+}
+
+private data class NormalizedDirectory(
+    val uri: String,
+    val path: String
+)
+
+/** Persisted DirFileSortOption string -> enum, defaulting to NAME_ASC. */
+internal fun String.toDirFileSortOption(): DirFileSortOption {
+    return try {
+        DirFileSortOption.valueOf(this)
+    } catch (_: IllegalArgumentException) {
+        DirFileSortOption.NAME_ASC
+    }
+}
+
+/** Directory-file sort (NAME / SIZE / DURATION), pinyin for names. */
+private fun sortAudioFiles(
+    files: List<AudioFile>,
+    sortOption: DirFileSortOption
+): List<AudioFile> {
+    return when (sortOption) {
+        DirFileSortOption.NAME_ASC -> files.sortedBy {
+            SortUtil.toSortablePinyin(it.metadata.getDisplayTitle(it.name))
+        }
+        DirFileSortOption.NAME_DESC -> files.sortedByDescending {
+            SortUtil.toSortablePinyin(it.metadata.getDisplayTitle(it.name))
+        }
+        DirFileSortOption.SIZE_DESC -> files.sortedByDescending { it.size }
+        DirFileSortOption.DURATION_DESC -> files.sortedByDescending { it.duration }
     }
 }

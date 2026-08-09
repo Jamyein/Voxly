@@ -396,6 +396,21 @@
     <string name="log_viewer_section_logs">日志文件</string>
     <string name="log_viewer_section_crash">崩溃报告</string>
 
+    <!-- 崩溃 / 卡死报告页 -->
+    <string name="crash_page_title_crash">应用崩溃</string>
+    <string name="crash_page_title_anr">应用无响应</string>
+    <string name="crash_page_subtitle_crash">Voxly 意外停止。以下是崩溃报告，可复制、分享或导出报告文件。</string>
+    <string name="crash_page_subtitle_anr">Voxly 无响应，已重新启动。以下为卡死时应用正在执行的操作。</string>
+    <string name="crash_page_copy">复制</string>
+    <string name="crash_page_copied">崩溃报告已复制到剪贴板</string>
+    <string name="crash_page_share">分享</string>
+    <string name="crash_page_share_subject">Voxly 崩溃报告</string>
+    <string name="crash_page_export">导出</string>
+    <string name="crash_page_export_failed">导出崩溃报告失败</string>
+    <string name="crash_page_restart">重启应用</string>
+    <string name="crash_page_exit">退出</string>
+    <string name="crash_page_no_report">没有可用的崩溃报告。</string>
+
     <!-- Dialogs -->
     <string name="dialog_close">关闭</string>
     <string name="dialog_discard_changes_message">你有未保存的更改。要丢弃吗？</string>

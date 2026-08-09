@@ -11,8 +11,10 @@ import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.voxly.core.util.CrashHandler
+import com.voxly.core.util.CrashReporter
 import com.voxly.core.util.FileLoggingTree
 import com.voxly.core.util.LogManager
+import com.voxly.core.util.MainThreadWatchdog
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.SettingsDataStore
 import com.voxly.data.local.cover.CoverUriProvider
@@ -64,7 +66,14 @@ class MP3TagApplication : Application(), Configuration.Provider, SingletonImageL
         ComposeFoundationFlags.isInheritedTextStyleEnabled = true
 
         Timber.tag("Voxly").i("Application created")
-        Thread.setDefaultUncaughtExceptionHandler(CrashHandler())
+
+        // Crash / freeze catching: install the handler, then record any crash or ANR
+        // from the previous run before MainActivity draws, so the report page can
+        // replace the normal UI on cold start.
+        Thread.setDefaultUncaughtExceptionHandler(CrashHandler(applicationContext))
+        MainThreadWatchdog(applicationContext).start()
+        CrashReporter.checkPreviousExit(applicationContext)
+
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }

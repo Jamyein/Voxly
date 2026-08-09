@@ -84,6 +84,9 @@ class WhitelistRepositoryImpl @Inject constructor(
     override fun getWhitelistDirectories(): Flow<List<WhitelistDirectory>> = 
         _whitelistDirectories.asStateFlow()
 
+    override fun getWhitelistDirectoriesOnce(): List<WhitelistDirectory> =
+        _whitelistDirectories.value
+
     override fun getBlacklistDirectories(): Flow<List<WhitelistDirectory>> = 
         _blacklistDirectories.asStateFlow()
 

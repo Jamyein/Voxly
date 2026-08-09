@@ -128,11 +128,6 @@ class LibraryViewModel @Inject constructor() : ViewModel() {
     }
 }
 
-data class SelectedDirectory(
-    val uri: String,
-    val path: String
-)
-
 data class ScrollPosition(
     val index: Int = 0,
     val offset: Int = 0

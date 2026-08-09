@@ -984,6 +984,8 @@ private fun LyricsPosterEntry(key: LyricsPoster, topLevelBackStack: TopLevelBack
         lyricsText = key.lyricsText,
         selectedLyricsIndices = key.selectedLyricsIndices,
         onNavigateBack = { topLevelBackStack.removeLast() },
+        // 返回上一屏（LyricsSelector）重新选择歌词行
+        onEditLyrics = { topLevelBackStack.removeLast() },
         viewModel = viewModel
     )
 }
