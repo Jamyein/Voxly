@@ -864,9 +864,13 @@ class TagLibMetadataProcessor @Inject constructor(
             val tempFile = File(parent, ".${file.name}.voxly-tmp")
 
             try {
-                // Copy original → temp, then TagLib edits the copy.
-                file.inputStream().use { input ->
-                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                // Copy original → temp (zero-copy), then TagLib edits the copy.
+                // Preserve the original mtime so the post-edit file still matches
+                // the cache row (fileLastModifiedAt == lastModified) and does not
+                // trigger MediaStore/ReplayGain re-scans.
+                val originalMtime = file.lastModified()
+                if (!TagLibMetadataUtils.snapshotFile(file, tempFile)) {
+                    return Result.failure(IllegalStateException("Failed to snapshot file for atomic edit: $filePath"))
                 }
 
                 // Edit metadata using TagLib on temp file - use MODE_READ_WRITE as TagLib may need to read while modifying
@@ -895,6 +899,12 @@ class TagLibMetadataProcessor @Inject constructor(
                 if (!success) {
                     return Result.failure(IllegalStateException("TagLib.savePropertyMap() returned false"))
                 }
+
+                // Restore the ORIGINAL mtime AFTER the edit (TagLib rewrote the
+                // file, bumping it). Keeping mtime stable means the Room cache
+                // row stays valid (fileLastModifiedAt == lastModified) and
+                // MediaStore/ReplayGain do not treat the edit as a new file.
+                tempFile.setLastModified(originalMtime)
 
                 // Atomic replace: the fully-written temp file takes the original's place.
                 if (!tempFile.renameTo(file)) {

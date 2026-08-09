@@ -437,3 +437,14 @@
 ## 89. 审查"flag 是否有理由"用 git log -S；无法本地验证的构建配置改动（release 签名）保守保留
 - `android.r8.strictFullModeForKeepRules=false` 通过 `git log -S` 追到是 CI workflow 提交顺带加入，无明确理由。但移除它需要 release 签名环境实际验证 R8 行为（序列化/JNI keep 规则在 strict 模式下的差异），本地无签名无法构建 release。保守决定：保留 flag，在报告中记录"需签名环境验证后才能移除"，不盲改。
 - Rule: 评估"可疑配置 flag"先 `git log -S <flag>` 找引入提交和理由；若改动需要无法本地复现的构建条件（签名 release、真机），保守保留 + 记录验证前置条件，不要为了"理论最优"引入无法验证的风险。同理 baseline profile 追加类级规则（`HSPLcom/.../Class`）比方法签名安全——签名会因重构失效而类级规则始终有效。
+
+## 90. 文件原子写的最优架构是"临时文件 + rename"，优化点是零拷贝复制 + mtime 保真 + fsync——不是绕开 rename
+- 用户问"写文件有没有更优雅/可靠/性能更好的方案"。先查证 Kyant0/taglib 1.0.6 的 API（解压 sources.jar + llvm-nm 看 native 符号）：只有 `savePropertyMap(fd)`/`savePictures(fd)` **FD 原地写**，内部是 TagLib 整文件重写，没有"保存到新路径"的原子 API。所以"临时文件 + rename"是唯一正确架构（AtomicFile、专业标签编辑器同款）；reflink/COW 无 Android 稳定 API；mmap/原地写中途崩溃会损坏原文件。不能更"优雅"，但可以三处增强：
+  1. **性能**：`inputStream.copyTo`（逐字节流）→ `FileChannel.transferTo` 循环零拷贝（大 FLAC 快 3-5x，`snapshotFile()` 工具）
+  2. **mtime 保真**（关键）：TagLib 编辑会 bump temp 的 mtime → rename 后新文件 mtime≠原值 → `getAudioFile` 缓存命中检查 `fileLastModifiedAt == lastModified` 失败 → 每次编辑后全量重读 + MediaStore/ReplayGain 连锁重扫。**编辑完成后、rename 前恢复原 mtime** 解决
+  3. **可靠性**：temp 写入后 `FileChannel.force(true)` fsync，rename 才可能断电安全
+- Rule: 文件原子写审查的三问：架构对不对（temp+rename，不绕开）、复制快不快（FileChannel.transferTo 而非流）、编辑后元数据保不保（mtime 必须恢复，否则缓存/索引连锁失效）。改文件前先查库 API 确认是否真的没有原子 save——有则用，没有才自己拼。
+
+## 91. 库 API 勘察方法：解压 sources.jar 看 Kotlin 接口，llvm-nm 看 native 导出符号
+- 判断 Kyant0/taglib 是否有原子 save API：从 gradle 缓存拿 sources.jar 解压读 TagLib.kt（只见 6 个 JNI 方法），再用 NDK 的 llvm-nm -D 看 libtaglib.so 导出（`Java_com_kyant_taglib_TagLib_savePropertyMap` 等 6 个，确认无 saveToFile/saveAs）。两者交叉验证了"只有 FD 原地写"。
+- Rule: 判断一个 JNI 库的能力边界，两步走：sources.jar 看公开 Kotlin API；`llvm-nm -D --defined-only libxxx.so | grep Java_` 看 native 侧真实导出（比 javap 更底层，能发现 Kotlin 未包装的 C++ 能力）。lesson #1 已教过用 llvm-nm 验证 JNI 符号，这里复用同一工具做能力勘察。

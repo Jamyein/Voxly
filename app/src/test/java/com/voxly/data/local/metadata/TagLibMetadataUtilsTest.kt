@@ -91,4 +91,30 @@ class TagLibMetadataUtilsTest {
         assertFalse(TagLibMetadataUtils.isExternalStorage("/data/user/0/com.voxly/files/music/song.mp3"))
         assertFalse(TagLibMetadataUtils.isExternalStorage("/data/app/com.voxly/base.apk"))
     }
+
+    // ===================== snapshotFile (atomic-edit copy) =====================
+
+    @Test
+    fun `snapshotFile copies content byte-for-byte`() {
+        val src = java.io.File.createTempFile("snap_src", ".bin").apply {
+            writeBytes(ByteArray(1024 * 64) { (it % 251).toByte() })
+        }
+        val dst = java.io.File.createTempFile("snap_dst", ".bin")
+        try {
+            assertTrue(TagLibMetadataUtils.snapshotFile(src, dst))
+            assertTrue(src.readBytes().contentEquals(dst.readBytes()))
+        } finally {
+            src.delete(); dst.delete()
+        }
+    }
+
+    @Test
+    fun `snapshotFile returns false when source missing`() {
+        val dst = java.io.File.createTempFile("snap_dst", ".bin")
+        try {
+            assertFalse(TagLibMetadataUtils.snapshotFile(java.io.File("/nonexistent/x.mp3"), dst))
+        } finally {
+            dst.delete()
+        }
+    }
 }
