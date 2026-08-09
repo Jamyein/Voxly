@@ -408,3 +408,15 @@
 ## 82. `tempFolder.newFile("同名.log")` 同测试第二次调用抛 IOException——测试夹具文件必须唯一命名
 - CrashReporterTest 里 `crashFile()` 用固定名 `crash_test.log`，`isAlreadyShown true only when acked and no newer pending exists` 用例第二次调用 `tempFolder.newFile(...)` 时 JUnit 抛 `java.io.IOException`（JUnit 4 的 TemporaryFolder.newFile 对已存在文件直接失败，不做覆盖）。改成 `newFile("crash_test_${System.nanoTime()}.log")` 后通过。
 - Rule: TemporaryFolder 夹具方法若被同一测试调用多次，文件名必须唯一（时间戳/计数器）；JUnit 4 `newFile(name)` 语义是"新建"，重复即失败，不要假设覆盖行为。
+
+## 83. 巨型 @Singleton 类拆分要"先纯函数后行为"——提取无状态工具到独立 object 是零风险第一步，涉及共享常量的方法（buildPropertiesMap + CUSTOM_*）要评估引用面再动
+- TagLibMetadataProcessor 1457 行审查后拆分：先提取 `detectImageMimeType`/`getMimeType`/`isExternalStorage`（纯函数、无状态、无共享依赖）到 `TagLibMetadataUtils` object——零风险，编译 + 测试全绿，还白得了 11 个 JVM 单测。但 `buildPropertiesMap` 依赖 companion 的 CUSTOM_* 常量（读写两路径 20+ 引用点），把它挪走要么连带迁常量（大改动面）要么传参（丑），收益/风险比差，止步。
+- Rule: 拆分大文件按"纯函数 → 依赖注入 → 共享状态"的梯度来：先提取无状态函数（安全、可测、可编译验证），共享常量/状态的聚类方法（如 buildPropertiesMap 族、SAF 写入路径）需要先 grep 全部引用点评估迁移面，不要为了行数强行拆。纯函数提取的副产品是它们第一次变得可单元测试——这正是拆分的真实收益。
+
+## 84. Windows 下 `processGithubDebugResources` 报 `Couldn't delete ...R.jar` 是文件锁，不是资源错误——先 `--stop` 再重跑
+- 改 network_security_config.xml 后构建失败，报 `java.io.IOException: Couldn't delete R.jar`。第一反应以为是 XML 语法错误，但 `processGithubDebugManifest` 等都 UP-TO-DATE、只挂在删除 R.jar 上——这是 Gradle daemon 或杀软在 Windows 上持有文件句柄。`./gradlew --stop` + 重跑即通过。
+- Rule: Windows 构建失败信息是 "Couldn't delete/rename X.jar" 时，先怀疑文件锁（daemon/杀软/IDE），`--stop` 后重试；不要往代码/资源内容方向排查。真正的内容错误会报具体的资源解析错误（如 "Error: ..."），不会只说删除失败。
+
+## 85. 审查发现的"重复封装"很多是分层——查 import 方向再定性，别急着删
+- 报告里 `netease/` vs `wangy/`、`qqmusic/` vs `tengx/` 看似同名服务双封装。逐个读头部 import 后发现是两层：`netease/NetEaseMetadataRepository` import `wangy/WangyRepository`（业务层包装传输层），`qqmusic/` 同样包装 `tengx/`。命名规律是底层用内部代号、高层用品牌名——历史命名而非重复。零代码改动，只更新了 `data/remote/AGENTS.md` 文档化边界。
+- Rule: 定性"重复代码"前必须确认调用方向（谁 import 谁、DI 里谁注入谁）；两个同名服务包如果一个是另一个的依赖，是分层不是重复，删了会破。文档化边界（AGENTS.md）即可，别为了"去重"重构。

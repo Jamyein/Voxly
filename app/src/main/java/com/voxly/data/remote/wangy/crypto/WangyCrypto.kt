@@ -18,6 +18,12 @@ import kotlin.random.Random
  *
  * EAPI: Used for search and lyrics endpoints
  * WeAPI: Used for song detail and other authenticated endpoints
+ *
+ * SECURITY NOTE: The AES keys below are PUBLIC interface keys reverse-
+ * engineered from the upstream NetEase web client (they ship inside the
+ * vendor's own JS). They are NOT app secrets — anyone can extract them from
+ * the APK and that is expected. Never store real credentials / user tokens
+ * here; user-specific auth uses random RSA-encrypted payloads at runtime.
  */
 object WangyCrypto {
 

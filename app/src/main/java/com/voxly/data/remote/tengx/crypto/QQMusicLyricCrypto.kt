@@ -15,6 +15,11 @@ import javax.crypto.spec.SecretKeySpec
  *   3. zlib inflate → plain text
  *
  * Key source: Lyrico-Plugins qq/source.js decryptQrc / decodeQqLyricPayload.
+ *
+ * SECURITY NOTE: [QRC_KEY] is a PUBLIC protocol constant shipped inside the
+ * upstream QQ Music client / Lyrico plugin — not an app secret. It is
+ * extractable from the APK by design; never use this file for real
+ * credentials.
  */
 object QQMusicLyricCrypto {
 

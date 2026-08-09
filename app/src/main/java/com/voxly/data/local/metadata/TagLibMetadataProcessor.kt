@@ -250,30 +250,8 @@ class TagLibMetadataProcessor @Inject constructor(
      * @param imageBytes The first few bytes of the image data
      * @return The detected MIME type (e.g., "image/jpeg", "image/png", "image/webp")
      */
-    private fun detectImageMimeType(imageBytes: ByteArray): String {
-        return when {
-            imageBytes.size >= 2 -> {
-                when {
-                    // JPEG: starts with FF D8
-                    imageBytes[0].toInt() and 0xFF == 0xFF && imageBytes[1].toInt() and 0xFF == 0xD8 -> "image/jpeg"
-                    // PNG: starts with 89 50 4E 47
-                    imageBytes[0].toInt() and 0xFF == 0x89 && imageBytes[1].toInt() and 0xFF == 0x50 -> "image/png"
-                    // GIF: starts with 47 49 46 38
-                    imageBytes[0].toInt() and 0xFF == 0x47 && imageBytes[1].toInt() and 0xFF == 0x49 -> "image/gif"
-                    // WebP: starts with 52 49 46 46 (RIFF) + 57 45 42 50 (WEBP)
-                    imageBytes.size >= 12 && 
-                        imageBytes[0].toInt() and 0xFF == 0x52 && imageBytes[1].toInt() and 0xFF == 0x49 &&
-                        imageBytes[2].toInt() and 0xFF == 0x46 && imageBytes[3].toInt() and 0xFF == 0x46 &&
-                        imageBytes[8].toInt() and 0xFF == 0x57 && imageBytes[9].toInt() and 0xFF == 0x45 &&
-                        imageBytes[10].toInt() and 0xFF == 0x42 && imageBytes[11].toInt() and 0xFF == 0x50 -> "image/webp"
-                    // BMP: starts with 42 4D
-                    imageBytes[0].toInt() and 0xFF == 0x42 && imageBytes[1].toInt() and 0xFF == 0x4D -> "image/bmp"
-                    else -> "image/jpeg" // Default to JPEG for compatibility
-                }
-            }
-            else -> "image/jpeg" // Default to JPEG for compatibility
-        }
-    }
+    private fun detectImageMimeType(imageBytes: ByteArray): String =
+        TagLibMetadataUtils.detectImageMimeType(imageBytes)
 
     /**
      * Builds TagLib properties map from AudioMetadata.
@@ -1368,29 +1346,14 @@ class TagLibMetadataProcessor @Inject constructor(
     /**
      * Checks if file is on external storage
      */
-    private fun isExternalStorage(filePath: String): Boolean {
-        return filePath.startsWith("/storage/emulated/") ||
-            filePath.startsWith("/sdcard/") ||
-            filePath.startsWith("/storage/")
-    }
+    private fun isExternalStorage(filePath: String): Boolean =
+        TagLibMetadataUtils.isExternalStorage(filePath)
 
     /**
      * Gets MIME type for file extension
      */
-    private fun getMimeType(extension: String): String {
-        return when (extension.lowercase()) {
-            "flac" -> "audio/flac"
-            "mp3" -> "audio/mpeg"
-            "m4a", "mp4" -> "audio/mp4"
-            "ogg" -> "audio/ogg"
-            "wav" -> "audio/wav"
-            "wma" -> "audio/x-ms-wma"
-            "opus" -> "audio/opus"
-            "ape" -> "audio/x-ape"
-            "wv" -> "audio/x-wavpack"
-            else -> "application/octet-stream"
-        }
-    }
+    private fun getMimeType(extension: String): String =
+        TagLibMetadataUtils.getMimeType(extension)
 
     /**
      * Writes embedded album art to a file via the given native file descriptor.

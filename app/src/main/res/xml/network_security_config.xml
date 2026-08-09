@@ -11,42 +11,12 @@
     Certificate Pinning Configuration
     =================================
     
-    HOW TO OBTAIN CERTIFICATE PINS:
-    1. MusicBrainz (musicbrainz.org):
-       - Visit https://www.ssllabs.com/ssltest/analyze.html?d=musicbrainz.org
-       - Get the SHA-256 fingerprint from the certificate chain
-       - Encode in base64
-    
-    2. iTunes/Apple Music (itunes.apple.com):
-       - Visit https://www.ssllabs.com/ssltest/analyze.html?d=itunes.apple.com
-       - Apple uses multiple certificates, pin the root CA
-    
-    3. QQ Music (c.y.qq.com, y.qq.com, y.gtimg.cn):
-       - QQ Music uses certificates from various CAs
-       - Consider pinning the intermediate CA instead of leaf
-    
-    4. NetEase Cloud Music (music.163.com, music.126.net):
-       - NetEase uses DigiCert certificates
-       - Pin the DigiCert root or intermediate
-    
-    TOOLS:
-    - OpenSSL: openssl s_client -connect domain:443 -servername domain </dev/null 2>/dev/null | openssl x509 -fingerprint -sha256 -noout
-    - SSL Labs: https://www.ssllabs.com/ssltest/
-    - Chrome DevTools → Security tab
-    
-    PIN FORMAT:
-    - SHA-256 base64 encoded fingerprint
-    - Example: "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-    
-    IMPORTANT:
-    - Always provide backup pins to allow certificate rotation
-    - Set expiration date before certificate expiry
-    - Update pins before expiration to avoid build failures
-    
     CURRENT STATUS:
-    - All pins below are PLACEHOLDERS and must be replaced with real pins
-    - Until real pins are added, certificate pinning is NOT active for these domains
-    - The app will work but without the enhanced security of pinning
+    - All pins below are REAL SHA-256 fingerprints (verified 2026-04-11)
+    - Pinning is ACTIVE for the domains in this config (enforced by Android)
+    - Code-level pinning is additionally enforced via CertificatePinnerConfig
+      (OkHttp) for the same domains
+    - Keep at least 2 pins per domain; refresh before 2028-01-01
     -->
 
     <domain-config>
