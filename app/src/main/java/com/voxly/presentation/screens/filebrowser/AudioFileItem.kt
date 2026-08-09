@@ -24,7 +24,6 @@ import com.voxly.presentation.components.AudioFileStandardRowCompact
 import com.voxly.presentation.components.AudioFileAction
 import com.voxly.presentation.components.AudioFileStandardRowWithMenu
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
-import com.voxly.core.util.getFirstLetter
 
 
 @OptIn(ExperimentalSharedTransitionApi::class)

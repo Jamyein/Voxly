@@ -28,6 +28,7 @@
 ## 6. 精确文本工具（edit/sed/python）
 - edit 是精确替换：oldText 未在 newText 复现的任何字符（尾锚、换行、KDoc）都会消失；删除块从块首到末 `}`；加参数放 @Composable 尾 lambda **之前**（否则尾 lambda 改绑）；oldText 带函数签名行保证唯一。
 - 删符号 grep **变量名**（非类型名）；sed 用内容匹配非行号；python 非 f-string 不替换占位符；一次 edit 多块任一失配 → 逐块复核，反复失配 → 换 python；write 重写后核对扩展 import。
+- **R8 usage.txt 不可信为死代码信号**：双阶段重复条目 + 内联常量类（NetworkConstants）、trivial getter（getCachedAudioFiles）、存活类（ApiResult/WhitelistRepository）均以"裸条目"出现——正反例皆假阳性。死代码判定只用**源码引用分析**（含通配导入、注解消费者 Hilt/Room/@Serializable、Manifest 字符串、测试引用四类排除项）。
 
 ## 7. 扫描/缓存新鲜度 + 状态派生（核心簇）
 - 仓库改了它暴露的状态必须**同步 publish**；扫描决策/版本短路/渲染全部从同步 API（`getWhitelistDirectoriesOnce()`）读，绝不用异步 DataStore 副本；响应事件读**新鲜缓存**（freshFilteredLibrary），不读派生流的 `.value`（异步滞后 → 写前旧值）。
