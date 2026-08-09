@@ -7,6 +7,7 @@ import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.SystemClock
+import com.voxly.core.util.formatGainDb
 import com.voxly.data.local.metadata.TagLibMetadataProcessor
 import timber.log.Timber
 import com.voxly.domain.model.AudioMetadata
@@ -18,7 +19,6 @@ import com.voxly.domain.repository.ScanQuality
 import com.voxly.domain.repository.ScanStatus
 import com.voxly.data.local.replaygain.native.EbuR128NativeScanner
 import com.voxly.data.local.replaygain.native.NativeAudioDecoder
-import com.voxly.data.local.replaygain.native.NativeFlacDecoder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -28,6 +28,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.isActive
@@ -119,7 +120,6 @@ class ReplayGainScanner @Inject constructor(
 
     private val scanSemaphore = Semaphore(MAX_CONCURRENT_SCANS)
     private val codecPool = CodecPool()
-    private val nativeFlacDecoder = NativeFlacDecoder()
 private val nativeAudioDecoder = NativeAudioDecoder()
 
     /**
@@ -411,46 +411,33 @@ private val nativeAudioDecoder = NativeAudioDecoder()
                 return@flow
             }
 
-            val trackResults = mutableListOf<Triple<String, EbuR128NativeScanner?, ReplayGainInfo?>>()
+            val trackResults = scanAlbumTracks(albumFiles, scanQuality, targetLoudness, config)
             val trackGains = mutableListOf<Pair<String, ReplayGainInfo>>()
             val trackScanners = mutableListOf<EbuR128NativeScanner>()
 
-            coroutineScope {
-                val deferred = albumFiles.map { filePath ->
-                    async(Dispatchers.IO) {
-                        val (scanner, trackInfo) = analyzeAudioFileKeepScanner(filePath, scanQuality, targetLoudness, config)
-                        Triple(filePath, scanner, trackInfo)
-                    }
+            for ((filePath, scanner, replayGainInfo) in trackResults) {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                processedFiles++
+
+                if (scanner != null) {
+                    synchronized(trackScanners) { trackScanners.add(scanner) }
+                }
+                if (replayGainInfo != null) {
+                    trackGains.add(filePath to replayGainInfo)
+                    Timber.v("Track gain calculated file=${File(filePath).name} gain=${replayGainInfo.trackGain}")
+                } else {
+                    Timber.w("Track gain analysis failed file=${File(filePath).name}")
                 }
 
-                for (deferredResult in deferred) {
-                    kotlin.coroutines.coroutineContext.ensureActive()
-
-                    val result = deferredResult.await()
-                    trackResults.add(result)
-                    val (filePath, scanner, replayGainInfo) = result
-                    processedFiles++
-
-                    if (scanner != null) {
-                        synchronized(trackScanners) { trackScanners.add(scanner) }
-                    }
-                    if (replayGainInfo != null) {
-                        trackGains.add(filePath to replayGainInfo)
-                        Timber.v("Track gain calculated file=${File(filePath).name} gain=${replayGainInfo.trackGain}")
-                    } else {
-                        Timber.w("Track gain analysis failed file=${File(filePath).name}")
-                    }
-
-                    emit(
-                        ScanProgress(
-                            currentFile = processedFiles,
-                            totalFiles = totalFiles,
-                            percentage = processedFiles.toFloat() / totalFiles,
-                            currentFilePath = filePath,
-                            status = ScanStatus.SCANNING
-                        )
+                emit(
+                    ScanProgress(
+                        currentFile = processedFiles,
+                        totalFiles = totalFiles,
+                        percentage = processedFiles.toFloat() / totalFiles,
+                        currentFilePath = filePath,
+                        status = ScanStatus.SCANNING
                     )
-                }
+                )
             }
 
             kotlin.coroutines.coroutineContext.ensureActive()
@@ -482,47 +469,14 @@ private val nativeAudioDecoder = NativeAudioDecoder()
 
                     Timber.i("Album gain (EBU R128) album=$albumKey tracks=${trackGains.size} albumGain=$clampedAlbumGain albumLoudness=$albumLoudness")
 
-                    for ((filePath, trackInfo) in trackGains) {
-                        try {
-                            val combinedInfo = ReplayGainInfo(
-                                trackGain = trackInfo.trackGain,
-                                trackPeak = trackInfo.trackPeak,
-                                albumGain = clampedAlbumGain,
-                                albumPeak = maxPeak,
-                                truePeak = trackInfo.truePeak,
-                                trackLoudness = trackInfo.trackLoudness,
-                                albumLoudness = albumLoudness.toFloat(),
-                                trackRange = trackInfo.trackRange,
-                                albumRange = albumRange.toFloat(),
-                                referenceLoudness = trackInfo.referenceLoudness
-                            )
-                            val saved = saveReplayGainToFile(filePath, combinedInfo)
-                            if (!saved) {
-                                Timber.w("Album gain save failed but analysis complete file=$filePath")
-                            }
-                            emit(
-                                ScanProgress(
-                                    currentFile = processedFiles,
-                                    totalFiles = totalFiles,
-                                    percentage = processedFiles.toFloat() / totalFiles,
-                                    currentFilePath = filePath,
-                                    status = ScanStatus.TRACK_COMPLETED,
-                                    replayGainInfo = combinedInfo
-                                )
-                            )
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to save album gain for file=$filePath reason=${e.message}")
-                        }
-                    }
-
-                    emit(
-                        ScanProgress(
-                            currentFile = processedFiles,
-                            totalFiles = totalFiles,
-                            percentage = processedFiles.toFloat() / totalFiles,
-                            currentFilePath = "",
-                            status = ScanStatus.ALBUM_COMPLETED
-                        )
+                    emitAlbumGainResults(
+                        trackGains = trackGains,
+                        albumGain = clampedAlbumGain,
+                        albumPeak = maxPeak,
+                        albumLoudness = albumLoudness.toFloat(),
+                        albumRange = albumRange.toFloat(),
+                        processedFiles = processedFiles,
+                        totalFiles = totalFiles
                     )
                 } else {
                     Timber.w("getAlbumGain returned null for album=$albumKey, falling back to energy-average")
@@ -546,47 +500,14 @@ private val nativeAudioDecoder = NativeAudioDecoder()
 
                     trackScanners.forEach { try { it.close() } catch (_: Exception) {} }
 
-                    for ((filePath, trackInfo) in trackGains) {
-                        try {
-                            val combinedInfo = ReplayGainInfo(
-                                trackGain = trackInfo.trackGain,
-                                trackPeak = trackInfo.trackPeak,
-                                albumGain = clampedAlbumGain,
-                                albumPeak = albumPeak,
-                                truePeak = trackInfo.truePeak,
-                                trackLoudness = trackInfo.trackLoudness,
-                                albumLoudness = albumLoudness,
-                                trackRange = trackInfo.trackRange,
-                                albumRange = albumRange,
-                                referenceLoudness = trackInfo.referenceLoudness
-                            )
-                            val saved = saveReplayGainToFile(filePath, combinedInfo)
-                            if (!saved) {
-                                Timber.w("Album gain save failed but analysis complete file=$filePath")
-                            }
-                            emit(
-                                ScanProgress(
-                                    currentFile = processedFiles,
-                                    totalFiles = totalFiles,
-                                    percentage = processedFiles.toFloat() / totalFiles,
-                                    currentFilePath = filePath,
-                                    status = ScanStatus.TRACK_COMPLETED,
-                                    replayGainInfo = combinedInfo
-                                )
-                            )
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to save album gain for file=$filePath reason=${e.message}")
-                        }
-                    }
-
-                    emit(
-                        ScanProgress(
-                            currentFile = processedFiles,
-                            totalFiles = totalFiles,
-                            percentage = processedFiles.toFloat() / totalFiles,
-                            currentFilePath = "",
-                            status = ScanStatus.ALBUM_COMPLETED
-                        )
+                    emitAlbumGainResults(
+                        trackGains = trackGains,
+                        albumGain = clampedAlbumGain,
+                        albumPeak = albumPeak,
+                        albumLoudness = albumLoudness,
+                        albumRange = albumRange,
+                        processedFiles = processedFiles,
+                        totalFiles = totalFiles
                     )
 
                 } else {
@@ -624,6 +545,86 @@ private val nativeAudioDecoder = NativeAudioDecoder()
         } finally {
             codecPool.closeAll()
         }
+    }
+
+    /**
+     * Launches one parallel analysis per track in the album and awaits them in
+     * declaration order. Caller owns the returned results (scanners must be
+     * closed once album gain is computed).
+     */
+    private suspend fun scanAlbumTracks(
+        albumFiles: List<String>,
+        scanQuality: ScanQuality,
+        targetLoudness: Float,
+        config: ReplayGainConfig
+    ): List<Triple<String, EbuR128NativeScanner?, ReplayGainInfo?>> =
+        coroutineScope {
+            albumFiles.map { filePath ->
+                async(Dispatchers.IO) {
+                    val (scanner, trackInfo) = analyzeAudioFileKeepScanner(filePath, scanQuality, targetLoudness, config)
+                    Triple(filePath, scanner, trackInfo)
+                }
+            }.map { it.await() }
+        }
+
+    /**
+     * Persists the per-track album gain to each file and emits the
+     * TRACK_COMPLETED / ALBUM_COMPLETED progress events.
+     *
+     * Shared by the EBU R128 and energy-average paths of [scanReplayGainByAlbum]
+     * (previously a ~30-line copy-pasted loop in each).
+     */
+    private suspend fun FlowCollector<ScanProgress>.emitAlbumGainResults(
+        trackGains: List<Pair<String, ReplayGainInfo>>,
+        albumGain: Float,
+        albumPeak: Float,
+        albumLoudness: Float,
+        albumRange: Float,
+        processedFiles: Int,
+        totalFiles: Int
+    ) {
+        for ((filePath, trackInfo) in trackGains) {
+            try {
+                val combinedInfo = ReplayGainInfo(
+                    trackGain = trackInfo.trackGain,
+                    trackPeak = trackInfo.trackPeak,
+                    albumGain = albumGain,
+                    albumPeak = albumPeak,
+                    truePeak = trackInfo.truePeak,
+                    trackLoudness = trackInfo.trackLoudness,
+                    albumLoudness = albumLoudness,
+                    trackRange = trackInfo.trackRange,
+                    albumRange = albumRange,
+                    referenceLoudness = trackInfo.referenceLoudness
+                )
+                val saved = saveReplayGainToFile(filePath, combinedInfo)
+                if (!saved) {
+                    Timber.w("Album gain save failed but analysis complete file=$filePath")
+                }
+                emit(
+                    ScanProgress(
+                        currentFile = processedFiles,
+                        totalFiles = totalFiles,
+                        percentage = processedFiles.toFloat() / totalFiles,
+                        currentFilePath = filePath,
+                        status = ScanStatus.TRACK_COMPLETED,
+                        replayGainInfo = combinedInfo
+                    )
+                )
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to save album gain for file=$filePath reason=${e.message}")
+            }
+        }
+
+        emit(
+            ScanProgress(
+                currentFile = processedFiles,
+                totalFiles = totalFiles,
+                percentage = processedFiles.toFloat() / totalFiles,
+                currentFilePath = "",
+                status = ScanStatus.ALBUM_COMPLETED
+            )
+        )
     }
 
     /**
@@ -1283,11 +1284,11 @@ private val nativeAudioDecoder = NativeAudioDecoder()
 
             val customFields = existingMetadata?.customFields?.toMutableMap() ?: mutableMapOf()
 
-            customFields["REPLAYGAIN_TRACK_GAIN"] = String.format("%.2f dB", replayGainInfo.trackGain)
+            customFields["REPLAYGAIN_TRACK_GAIN"] = formatGainDb(replayGainInfo.trackGain)
             customFields["REPLAYGAIN_TRACK_PEAK"] = String.format("%.6f", replayGainInfo.trackPeak)
 
             replayGainInfo.albumGain?.let {
-                customFields["REPLAYGAIN_ALBUM_GAIN"] = String.format("%.2f dB", it)
+                customFields["REPLAYGAIN_ALBUM_GAIN"] = formatGainDb(it)
             }
 
             replayGainInfo.albumPeak?.let {
