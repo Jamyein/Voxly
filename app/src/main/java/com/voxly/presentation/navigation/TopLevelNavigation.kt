@@ -44,6 +44,11 @@ class TopLevelBackStack<T: Any>(startKey: T) {
     }
 
     fun removeLast(): Boolean {
+        // Never pop the root entry of a tab — otherwise the tab's stack becomes
+        // empty and `topLevelStacks.keys.last()` below throws on an empty map
+        // (crash when pressing back on a root tab).
+        val stack = topLevelStacks[topLevelKey] ?: return false
+        if (stack.size <= 1) return false
         val removedKey = topLevelStacks[topLevelKey]?.removeLastOrNull()
         if (removedKey != null) {
             topLevelStacks.remove(removedKey)

@@ -3,6 +3,7 @@ package com.voxly.presentation.viewmodel
 import com.voxly.domain.model.Lyrics
 import com.voxly.domain.repository.LyricsRepository
 import com.voxly.domain.repository.OnlineLyricsResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +54,9 @@ class LyricsSearchHelper @Inject constructor(
 
     private var _lyricsSearchJob: Job? = null
 
+    /** Bumped on every new search / cancel; stale jobs must not touch state. */
+    private var searchGeneration = 0
+
     /**
      * Searches for online lyrics using track, artist, and album info.
      * @param track Track title
@@ -61,6 +65,7 @@ class LyricsSearchHelper @Inject constructor(
      */
     fun searchOnlineLyrics(track: String, artist: String?, album: String?) {
         _lyricsSearchJob?.cancel()
+        val generation = ++searchGeneration
 
         _lyricsSearchJob = scope.launch {
             _lyricsSearchState.update { LyricsSearchState(isSearching = true) }
@@ -93,6 +98,10 @@ class LyricsSearchHelper @Inject constructor(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                // A superseding search cancelled this job — do NOT surface a spurious
+                // error or touch state owned by the newer search.
+                throw e
             } catch (e: Exception) {
                 val message = e.message ?: "Lyrics search failed"
                 _onlineLyricsError.update { message }
@@ -100,8 +109,12 @@ class LyricsSearchHelper @Inject constructor(
                     state.copy(errorSources = (state.errorSources + ("System" to message)).toPersistentMap())
                 }
             } finally {
-                _lyricsSearchState.update { it.copy(isSearching = false) }
-                _isOnlineLyricsLoading.update { false }
+                // Only reset when this job is still the active search — a superseded
+                // job's finally must not clobber the newer search's loading state.
+                if (generation == searchGeneration) {
+                    _lyricsSearchState.update { it.copy(isSearching = false) }
+                    _isOnlineLyricsLoading.update { false }
+                }
             }
         }
     }
@@ -118,6 +131,8 @@ class LyricsSearchHelper @Inject constructor(
             } else {
                 null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _onlineLyricsError.update { "Failed to load lyrics: ${e.message}" }
             null
@@ -137,7 +152,11 @@ class LyricsSearchHelper @Inject constructor(
      * Cancels any ongoing lyrics search.
      */
     fun cancelSearch() {
+        searchGeneration++
         _lyricsSearchJob?.cancel()
         _lyricsSearchJob = null
+        // Reset state explicitly: the cancelled job's finally is now stale.
+        _lyricsSearchState.update { LyricsSearchState() }
+        _isOnlineLyricsLoading.update { false }
     }
 }

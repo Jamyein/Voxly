@@ -3,6 +3,7 @@ package com.voxly.di
 import com.voxly.data.remote.NetworkConstants
 
 import android.content.Context
+import com.voxly.data.local.AndroidMemoryPressureMonitor
 import com.voxly.data.local.SettingsDataStore
 import com.voxly.data.local.cache.CachedAudioFileDao
 import com.voxly.data.local.cache.MusicCacheDatabaseProvider
@@ -302,7 +303,7 @@ object AppModule {
     @Singleton
     fun provideMemoryPressureMonitor(
         @ApplicationContext context: Context
-    ): MemoryPressureMonitor = MemoryPressureMonitor(context)
+    ): MemoryPressureMonitor = AndroidMemoryPressureMonitor(context)
 
     @Provides
     @Singleton

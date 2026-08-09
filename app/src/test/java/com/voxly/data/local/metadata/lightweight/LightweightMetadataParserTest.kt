@@ -232,7 +232,7 @@ class LightweightMetadataParserTest {
     }
 
     @Test
-    fun `ID3v2Parser falls back albumArtist to artist`() {
+    fun `ID3v2Parser does not fall back albumArtist to artist`() {
         val file = ID3v2TestDataFactory.createTempFile(
             version = 3,
             frames = mapOf("TPE1" to "Artist Name")
@@ -240,7 +240,10 @@ class LightweightMetadataParserTest {
         val result = ID3v2Parser.parse(file, 128 * 1024)
         assertNotNull(result)
         assertEquals("Artist Name", result!!.metadata.artist)
-        assertEquals("Artist Name", result.metadata.albumArtist)
+        // Cross-field fallback (albumArtist ← artist) was deliberately removed
+        // (lesson #10: it is a removal candidate); albumArtist only comes from
+        // an explicit TPE2 tag.
+        assertNull(result.metadata.albumArtist)
     }
 
     // ==================== FlacVorbisCommentParser ====================
@@ -312,7 +315,7 @@ class LightweightMetadataParserTest {
     }
 
     @Test
-    fun `FlacVorbisCommentParser falls back albumArtist to artist`() {
+    fun `FlacVorbisCommentParser does not fall back albumArtist to artist`() {
         val file = FlacTestDataFactory.createTempFile(
             comments = mapOf("ARTIST" to "Artist Only"),
             includeStreamInfo = false
@@ -320,7 +323,8 @@ class LightweightMetadataParserTest {
         val result = FlacVorbisCommentParser.parse(file, 128 * 1024)
         assertNotNull(result)
         assertEquals("Artist Only", result!!.metadata.artist)
-        assertEquals("Artist Only", result.metadata.albumArtist)
+        // Cross-field fallback removed (lesson #10) — explicit ALBUMARTIST only.
+        assertNull(result.metadata.albumArtist)
     }
 
     @Test
@@ -380,14 +384,15 @@ class LightweightMetadataParserTest {
     }
 
     @Test
-    fun `M4aMetadataParser falls back albumArtist to artist`() {
+    fun `M4aMetadataParser does not fall back albumArtist to artist`() {
         val file = M4aTestDataFactory.createTempFile(
             tags = mapOf("©ART" to "Artist Only")
         ).track()
         val result = M4aMetadataParser.parse(file, 128 * 1024)
         assertNotNull(result)
         assertEquals("Artist Only", result!!.metadata.artist)
-        assertEquals("Artist Only", result.metadata.albumArtist)
+        // Cross-field fallback removed (lesson #10) — explicit aART only.
+        assertNull(result.metadata.albumArtist)
     }
 
     @Test
@@ -499,7 +504,7 @@ class LightweightMetadataParserTest {
     }
 
     @Test
-    fun `OggVorbisCommentParser falls back albumArtist to artist`() {
+    fun `OggVorbisCommentParser does not fall back albumArtist to artist`() {
         val file = OggTestDataFactory.createTempFile(
             comments = mapOf("ARTIST" to "Artist Only"),
             isOpus = false
@@ -507,7 +512,8 @@ class LightweightMetadataParserTest {
         val result = OggVorbisCommentParser.parse(file, 128 * 1024)
         assertNotNull(result)
         assertEquals("Artist Only", result!!.metadata.artist)
-        assertEquals("Artist Only", result.metadata.albumArtist)
+        // Cross-field fallback removed (lesson #10) — explicit ALBUMARTIST only.
+        assertNull(result.metadata.albumArtist)
     }
 
     @Test

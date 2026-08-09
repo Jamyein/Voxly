@@ -4,6 +4,7 @@ import com.voxly.data.remote.downloadImageBytes
 import com.voxly.data.repository.AggregatedOnlineMetadataRepository
 import com.voxly.domain.repository.OnlineRecording
 import com.voxly.domain.repository.OnlineSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,6 +48,9 @@ class CoverSearchHelper @Inject constructor(
 
     private var _coverSearchJob: Job? = null
 
+    /** Bumped on every new search / cancel; stale jobs must not touch state. */
+    private var searchGeneration = 0
+
     /**
      * Searches for online cover art using track title and artist.
      * @param title Track title
@@ -54,6 +58,7 @@ class CoverSearchHelper @Inject constructor(
      */
     fun searchOnlineCoverCandidates(title: String, artist: String?) {
         _coverSearchJob?.cancel()
+        val generation = ++searchGeneration
 
         _coverSearchJob = scope.launch {
             _coverSearchState.update { CoverSearchState(isSearching = true) }
@@ -81,6 +86,10 @@ class CoverSearchHelper @Inject constructor(
                         _coverSearchState.update { it.copy(isSearching = false) }
                     }
                 )
+            } catch (e: CancellationException) {
+                // A superseding search cancelled this job — do NOT surface a spurious
+                // error or touch state owned by the newer search.
+                throw e
             } catch (e: Exception) {
                 val message = e.message ?: "Cover search failed"
                 _coverSearchState.update { state ->
@@ -89,7 +98,11 @@ class CoverSearchHelper @Inject constructor(
                 _onlineCoverError.update { message }
                 _coverSearchState.update { it.copy(isSearching = false) }
             } finally {
-                _isOnlineCoverLoading.update { false }
+                // Only reset when this job is still the active search — a superseded
+                // job's finally must not clobber the newer search's loading state.
+                if (generation == searchGeneration) {
+                    _isOnlineCoverLoading.update { false }
+                }
             }
         }
     }
@@ -116,6 +129,8 @@ class CoverSearchHelper @Inject constructor(
                     _coverFetchMessage.emit("Cover URL is invalid")
                     null
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _coverFetchMessage.emit("Failed to load cover: ${e.message}")
                 null
@@ -181,7 +196,11 @@ class CoverSearchHelper @Inject constructor(
      * Cancels any ongoing cover search.
      */
     fun cancelSearch() {
+        searchGeneration++
         _coverSearchJob?.cancel()
         _coverSearchJob = null
+        // Reset state explicitly: the cancelled job's finally is now stale.
+        _coverSearchState.update { CoverSearchState() }
+        _isOnlineCoverLoading.update { false }
     }
 }
