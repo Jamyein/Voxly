@@ -20,10 +20,13 @@ import com.voxly.domain.model.parseMediaStoreTrackField
 import com.voxly.data.local.metadata.lightweight.LightweightMetadataParser
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
 import java.text.Normalizer
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import com.voxly.core.util.Constants
 import com.voxly.core.util.PathUtils
@@ -69,6 +72,10 @@ class TagLibMetadataProcessor @Inject constructor(
 ) {
     // Memory cache for hot data (50 entries, ~2-5MB)
     private val memoryCache = LruCache<String, MetadataCacheEntry>(MEMORY_CACHE_SIZE)
+
+    // Serializes file writes per path (editor / batch / ReplayGain / lyrics all
+    // funnel through updateMetadata). Key: normalized file path.
+    private val fileWriteLocks = ConcurrentHashMap<String, Mutex>()
 
     // Path resolution cache to avoid repeated file system searches
     private val pathResolutionCache = LruCache<String, String?>(PATH_CACHE_SIZE)
@@ -756,7 +763,17 @@ class TagLibMetadataProcessor @Inject constructor(
      * @param metadata Metadata to write
      * @return Result.success() if successful
      */
-    suspend fun updateMetadata(filePath: String, metadata: AudioMetadata): Result<Unit> =
+    suspend fun updateMetadata(filePath: String, metadata: AudioMetadata): Result<Unit> {
+        // Serialize writes per file. Four write paths (editor, batch edit,
+        // ReplayGain, lyrics) all funnel through this method; without a per-path
+        // lock two of them could open the same file simultaneously and corrupt
+        // it (review round 2, P0-2).
+        val normalizedKey = PathUtils.normalizeFilePath(filePath)
+        val lock = fileWriteLocks.getOrPut(normalizedKey) { Mutex() }
+        return lock.withLock { updateMetadataInternal(filePath, metadata) }
+    }
+
+    private suspend fun updateMetadataInternal(filePath: String, metadata: AudioMetadata): Result<Unit> =
         withContext(Dispatchers.IO) {
             val result = if (isExternalStorage(filePath)) {
                 val safResult = tryUpdateMetadataViaSaf(filePath, metadata)
@@ -805,7 +822,13 @@ class TagLibMetadataProcessor @Inject constructor(
         }
 
     /**
-     * Updates metadata using direct file access (for internal storage)
+     * Updates metadata using direct file access (for internal storage).
+     *
+     * ATOMICITY: edits are written to a temp file in the same directory, then
+     * the temp file atomically replaces the original via rename(). An in-place
+     * write (previous behaviour) could leave the user's file half-written if
+     * the process died mid-write; the temp+rename scheme keeps the original
+     * intact until the new file is fully written.
      */
     private fun updateMetadataDirect(filePath: String, metadata: AudioMetadata): Result<Unit> {
         return try {
@@ -833,28 +856,56 @@ class TagLibMetadataProcessor @Inject constructor(
                 }
             }
 
-            // Get file descriptor for writing - use MODE_READ_WRITE as TagLib needs to read while modifying
-            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
-            val fdForTagLib = pfd.dup().detachFd()
+            // Temp file must live in the SAME directory so rename() stays on one
+            // filesystem (atomic). Hidden dotfile avoids scanner interference.
+            val parent = file.absoluteFile.parentFile ?: return Result.failure(
+                IllegalStateException("Cannot resolve parent directory for: $filePath")
+            )
+            val tempFile = File(parent, ".${file.name}.voxly-tmp")
 
-            // Build properties map - TagLib uses Map<String, Array<String>>
-            val properties = buildPropertiesMap(metadata)
+            try {
+                // Copy original → temp, then TagLib edits the copy.
+                file.inputStream().use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                }
 
-            // Write metadata using TagLib - TagLib takes ownership and closes its copy
-            val success = TagLib.savePropertyMap(fdForTagLib, properties)
-            
-            // Save album art if provided
-            metadata.albumArt?.let { albumArtBytes ->
-                writeAlbumArt(fdForTagLib, albumArtBytes, filePath)
+                // Edit metadata using TagLib on temp file - use MODE_READ_WRITE as TagLib may need to read while modifying
+                val pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_WRITE)
+                val fdForTagLib = pfd.dup().detachFd()
+
+                // Build properties map - TagLib uses Map<String, Array<String>>
+                val properties = buildPropertiesMap(metadata)
+
+                // Write metadata using TagLib - TagLib takes ownership and closes its copy
+                val success = TagLib.savePropertyMap(fdForTagLib, properties)
+                
+                // Save album art if provided (fresh FD: TagLib owns/closed its copy)
+                metadata.albumArt?.let { albumArtBytes ->
+                    val artPfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_WRITE)
+                    val artFd = artPfd.dup().detachFd()
+                    try {
+                        writeAlbumArt(artFd, albumArtBytes, filePath)
+                    } finally {
+                        artPfd.close()
+                    }
+                }
+                
+                pfd.close()
+
+                if (!success) {
+                    return Result.failure(IllegalStateException("TagLib.savePropertyMap() returned false"))
+                }
+
+                // Atomic replace: the fully-written temp file takes the original's place.
+                if (!tempFile.renameTo(file)) {
+                    return Result.failure(IllegalStateException("Failed to atomically replace file: $filePath"))
+                }
+
+                Result.success(Unit)
+            } finally {
+                // Never leave a half-written temp behind on any failure path.
+                runCatching { if (tempFile.exists()) tempFile.delete() }
             }
-            
-            pfd.close()
-
-            if (!success) {
-                return Result.failure(IllegalStateException("TagLib.savePropertyMap() returned false"))
-            }
-
-            Result.success(Unit)
         } catch (e: Exception) {
             Timber.tag(TAG).e( "Failed to update metadata directly: $filePath", e)
             // Check for permission denied error
@@ -1099,7 +1150,11 @@ class TagLibMetadataProcessor @Inject constructor(
                 )
             }
 
-            // Fallback: delete and recreate in the same parent directory.
+            // Fallback: recreate in the same parent directory. Order matters for
+            // data safety (review round 2, P1): CREATE the new document and
+            // fully write it FIRST, and only delete the old one AFTER the new
+            // document is confirmed written. Deleting first would lose the file
+            // if the create/write below fails (disk full, permission change).
             val targetDocId = runCatching { DocumentsContract.getDocumentId(targetDocUri) }.getOrNull()
                 ?: return@withContext Result.failure(
                     IllegalStateException("Cannot resolve target document id for: $filePath")
@@ -1114,9 +1169,7 @@ class TagLibMetadataProcessor @Inject constructor(
                 )
             }
 
-            runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetDocUri) }
-                .onFailure { Timber.tag(TAG).w( "Failed to delete target document for fallback recreate: $filePath", it) }
-
+            // 1. Create the new document first.
             val mimeType = getMimeType(fileExtension)
             val newDocUri = DocumentsContract.createDocument(
                 context.contentResolver,
@@ -1127,6 +1180,7 @@ class TagLibMetadataProcessor @Inject constructor(
                 IllegalStateException("Failed to recreate document for: $filePath")
             )
 
+            // 2. Write the full temp-file content into the new document.
             val outputStream = openWritableOutputStream(newDocUri)
                 ?: return@withContext Result.failure(
                     IllegalStateException("Unable to open output stream for recreated document")
@@ -1145,6 +1199,11 @@ class TagLibMetadataProcessor @Inject constructor(
                     output.flush()
                 }
             }
+
+            // 3. Only now remove the old document (best-effort: a leftover old
+            //    file is far better than a lost one).
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetDocUri) }
+                .onFailure { Timber.tag(TAG).w( "Failed to delete old document after recreate: $filePath", it) }
 
             Result.success(Unit)
         } catch (e: Exception) {

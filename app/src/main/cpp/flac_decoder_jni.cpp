@@ -12,6 +12,7 @@
 
 #include <jni.h>
 #include <string>
+#include <vector>
 #include <cmath>
 #include <android/log.h>
 
@@ -53,6 +54,14 @@ Java_com_voxly_data_local_replaygain_native_NativeFlacDecoder_decodeFlacGain(
 
     env->ReleaseStringUTFChars(filePath, path);
 
+    // Guard against malformed FLAC headers (review round 2, P0-4): a 0 channel
+    // count would produce a 0-length pcm16 vector and then out-of-bounds writes.
+    if (channels == 0 || sampleRate == 0) {
+        LOGE("Invalid FLAC params: ch=%u rate=%u", channels, sampleRate);
+        drflac_free(samples, nullptr);
+        return nullptr;
+    }
+
     int decimationFactor = 1;
     if (maxSampleRate > 0 && (int)sampleRate > maxSampleRate) {
         decimationFactor = (int)sampleRate / maxSampleRate;
@@ -79,8 +88,11 @@ Java_com_voxly_data_local_replaygain_native_NativeFlacDecoder_decodeFlacGain(
          channels, sampleRate, (unsigned long long)totalPCMFrames, decimationFactor);
 
     // dr_flac reads s32 frames interleaved. Convert to short as we feed ebur128.
+    // std::vector (not `new[]`): under -fno-exceptions a raw `new[]` failure
+    // calls std::terminate → whole-process crash instead of graceful fallback
+    // (review round 2, P0).
     const int BATCH = 8192;
-    auto* pcm16 = new drflac_int16[BATCH * eburChannels];
+    std::vector<drflac_int16> pcm16((size_t)BATCH * eburChannels);
 
     drflac_uint64 frameIndex = 0;
     while (frameIndex < totalPCMFrames) {
@@ -91,28 +103,27 @@ Java_com_voxly_data_local_replaygain_native_NativeFlacDecoder_decodeFlacGain(
         for (drflac_uint64 f = 0; f < batchFrames; f++) {
             for (unsigned int ch = 0; ch < channels; ch++) {
                 drflac_int32 s32 = samples[(frameIndex + f) * channels + ch];
-                pcm16[f * eburChannels + ch] = (drflac_int16)(s32 >> 16);
+                pcm16[(size_t)f * eburChannels + ch] = (drflac_int16)(s32 >> 16);
             }
         }
         // Fill extra channel for dual-mono
         if (channels == 1 && dualMono) {
             for (drflac_uint64 f = 0; f < batchFrames; f++) {
-                pcm16[f * 2 + 1] = pcm16[f * 2];
+                pcm16[(size_t)f * 2 + 1] = pcm16[(size_t)f * 2];
             }
         }
 
         if (decimationFactor > 1) {
             for (drflac_uint64 f = 0; f < batchFrames; f += decimationFactor) {
-                ebur128_add_frames_short(ebur, pcm16 + f * eburChannels, 1);
+                ebur128_add_frames_short(ebur, pcm16.data() + (size_t)f * eburChannels, 1);
             }
         } else {
-            ebur128_add_frames_short(ebur, pcm16, batchFrames);
+            ebur128_add_frames_short(ebur, pcm16.data(), (size_t)batchFrames);
         }
 
         frameIndex += batchFrames;
     }
 
-    delete[] pcm16;
     drflac_free(samples, nullptr);
 
     double loudness = -HUGE_VAL;

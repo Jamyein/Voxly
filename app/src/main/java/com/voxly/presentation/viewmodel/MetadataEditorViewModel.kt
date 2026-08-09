@@ -299,6 +299,8 @@ class MetadataEditorViewModel @AssistedInject constructor(
             MetadataField.COMMENT -> _commentTextFlow.update { value }
             MetadataField.LYRICS -> _lyricsTextFlow.update { value }
             MetadataField.CONDUCTOR -> updateMetadataField(field, value ?: "")
+            MetadataField.TRACK_NUMBER -> updateMetadataField(field, value ?: "")
+            MetadataField.DISC_NUMBER -> updateMetadataField(field, value ?: "")
             MetadataField.ALBUM_ART -> { /* handled by updateAlbumArt */ }
         }
     }
@@ -415,6 +417,8 @@ class MetadataEditorViewModel @AssistedInject constructor(
             MetadataField.CONDUCTOR -> original.conductor
             MetadataField.COMMENT -> original.comment
             MetadataField.LYRICS -> original.lyrics
+            MetadataField.TRACK_NUMBER -> original.trackNumber?.toString()
+            MetadataField.DISC_NUMBER -> original.discNumber?.toString()
             MetadataField.ALBUM_ART -> null
         }
     }
@@ -446,6 +450,8 @@ class MetadataEditorViewModel @AssistedInject constructor(
             MetadataField.CONDUCTOR -> currentMetadata.copy(conductor = nonBlankValue)
             MetadataField.COMMENT -> currentMetadata.copy(comment = nonBlankValue)
             MetadataField.LYRICS -> currentMetadata.copy(lyrics = value)
+            MetadataField.TRACK_NUMBER -> currentMetadata.copy(trackNumber = value.toIntOrNull())
+            MetadataField.DISC_NUMBER -> currentMetadata.copy(discNumber = value.toIntOrNull())
             MetadataField.ALBUM_ART -> {
                 // ALBUM_ART is handled by updateAlbumArt() which takes ByteArray, not String
                 Timber.w("updateMetadataField called for ALBUM_ART with String value, ignoring. Use updateAlbumArt() instead.", "MetadataEditor")

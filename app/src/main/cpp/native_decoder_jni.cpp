@@ -11,6 +11,7 @@
 
 #include <jni.h>
 #include <string>
+#include <vector>
 #include <cmath>
 #include <android/log.h>
 #include <media/NdkMediaExtractor.h>
@@ -100,17 +101,27 @@ static jdoubleArray decode_raw_pcm(JNIEnv* env, AMediaExtractor* extractor,
     LOGI("Raw PCM direct read: ch=%d rate=%d decimation=%d",
          channels, sampleRate, decimationFactor);
 
+    // Guard against malformed track metadata (review round 2, P0-4): channels
+    // must be > 0 or the frame math below divides by zero / reads out of bounds.
+    if (channels <= 0 || sampleRate <= 0) {
+        LOGE("Raw PCM: invalid track params ch=%d rate=%d", channels, sampleRate);
+        return nullptr;
+    }
+
     ebur128_state* ebur = create_ebur_state(channels, sampleRate, false, false, targetLoudness);
     if (!ebur) return nullptr;
 
-    short batchBuf[BATCH_FRAMES * 2];  // max 2 channels
+    // Buffer sized for the ACTUAL channel count — a fixed 2-channel stack buffer
+    // would be over-read for 5.1/7.1 sources (review round 2, P0-3).
+    size_t bufferBytes = BATCH_FRAMES * (size_t)channels * sizeof(short);
+    std::vector<short> batchBuf(bufferBytes / sizeof(short));
 
     while (true) {
-        ssize_t sampleSize = AMediaExtractor_readSampleData(extractor, (uint8_t*)batchBuf, sizeof(batchBuf));
+        ssize_t sampleSize = AMediaExtractor_readSampleData(extractor, (uint8_t*)batchBuf.data(), bufferBytes);
         if (sampleSize <= 0) break;
 
         int frames = (int)sampleSize / (channels * 2);
-        feed_pcm_short(ebur, batchBuf, channels, frames, decimationFactor);
+        feed_pcm_short(ebur, batchBuf.data(), channels, frames, decimationFactor);
         AMediaExtractor_advance(extractor);
     }
 
@@ -129,6 +140,13 @@ static jdoubleArray decode_compressed(JNIEnv* env, AMediaExtractor* extractor,
                                        int decimationFactor, double targetLoudness) {
     LOGI("Compressed decode: mime=%s ch=%d rate=%d decimation=%d",
          mime, channels, sampleRate, decimationFactor);
+
+    // Guard against malformed track metadata (review round 2, P0-4): channels=0
+    // would divide by zero below (info.size / (channels * 2)) → native SIGFPE.
+    if (channels <= 0 || sampleRate <= 0) {
+        LOGE("Compressed decode: invalid track params ch=%d rate=%d", channels, sampleRate);
+        return nullptr;
+    }
 
     AMediaCodec* codec = AMediaCodec_createDecoderByType(mime);
     if (!codec) {

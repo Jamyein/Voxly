@@ -10,8 +10,11 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
+import androidx.annotation.StringRes
+import com.voxly.R
 import com.voxly.presentation.theme.ExpressiveShapes
 
 /**
@@ -122,24 +125,25 @@ enum class PosterShape {
     }
     
     /**
-     * 获取显示名称
+     * 获取显示名称的字符串资源 ID（支持应用内即时切语言——硬编码中文不随切换）。
      */
-    fun getDisplayName(): String {
+    @StringRes
+    fun getDisplayNameRes(): Int {
         return when (this) {
-            ROUNDED_16 -> "圆角 16"
-            ROUNDED_28 -> "圆角 28"
-            CIRCLE -> "圆形"
-            SQUARE -> "方形"
-            SUNNY -> "太阳"
-            COOKIE_9_SIDED -> "饼干"
-            SOFT_BURST -> "星形"
-            OVAL -> "椭圆"
-            HEXAGON -> "六边形"
-            DIAMOND -> "菱形"
-            PILL -> "药丸"
-            HEART -> "心形"
-            FLOWER -> "花朵"
-            GEM -> "宝石"
+            ROUNDED_16 -> R.string.poster_shape_rounded_16
+            ROUNDED_28 -> R.string.poster_shape_rounded_28
+            CIRCLE -> R.string.poster_shape_circle
+            SQUARE -> R.string.poster_shape_square
+            SUNNY -> R.string.poster_shape_sunny
+            COOKIE_9_SIDED -> R.string.poster_shape_cookie
+            SOFT_BURST -> R.string.poster_shape_starburst
+            OVAL -> R.string.poster_shape_oval
+            HEXAGON -> R.string.poster_shape_hexagon
+            DIAMOND -> R.string.poster_shape_diamond
+            PILL -> R.string.poster_shape_pill
+            HEART -> R.string.poster_shape_heart
+            FLOWER -> R.string.poster_shape_flower
+            GEM -> R.string.poster_shape_gem
         }
     }
     

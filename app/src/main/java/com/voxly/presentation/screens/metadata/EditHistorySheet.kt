@@ -1,5 +1,6 @@
 package com.voxly.presentation.screens.metadata
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +44,7 @@ import com.voxly.domain.model.AudioMetadata
 import com.voxly.domain.repository.RecentEdit
 import com.voxly.presentation.theme.ExpressiveAnimations
 import com.voxly.presentation.theme.rememberChevronRotation
+import com.voxly.presentation.viewmodel.MetadataField
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -125,6 +128,8 @@ private fun EditHistoryItem(
     val changedFields = remember(edit.originalMetadata, edit.newMetadata) {
         computeChangedFields(edit.originalMetadata, edit.newMetadata)
     }
+    val resources = LocalContext.current.resources
+    fun fieldLabel(field: MetadataField): String = resources.getString(field.labelRes())
 
     Surface(
         onClick = { isExpanded = !isExpanded },
@@ -162,7 +167,12 @@ private fun EditHistoryItem(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = stringResource(R.string.modified_fields, changedFields.keys.joinToString("、")),
+                        text = stringResource(
+                            R.string.modified_fields,
+                            changedFields.keys.joinToString(", ") { field ->
+                                fieldLabel(field)
+                            }
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -185,7 +195,7 @@ private fun EditHistoryItem(
                     changedFields.forEach { (field, pair) ->
                         val (oldValue, newValue) = pair
                         DiffRow(
-                            fieldName = field,
+                            field = field,
                             oldValue = oldValue,
                             newValue = newValue
                         )
@@ -197,29 +207,57 @@ private fun EditHistoryItem(
     }
 }
 
+/**
+ * Stable tokens for diff values that are not literal metadata text
+ * (lyrics presence, cover presence) — rendered via string resources.
+ */
+private object EditValue {
+    const val NO_LYRICS = "__editvalue_no_lyrics__"
+    const val HAS_LYRICS = "__editvalue_has_lyrics__"
+    const val NO_COVER = "__editvalue_no_cover__"
+    const val HAS_COVER = "__editvalue_has_cover__"
+
+    fun isToken(value: String?): Boolean = value != null && value.startsWith("__editvalue_")
+
+    @StringRes
+    fun tokenRes(value: String?): Int = when (value) {
+        NO_LYRICS -> R.string.field_no_lyrics
+        HAS_LYRICS -> R.string.field_has_lyrics
+        NO_COVER -> R.string.field_no_cover
+        HAS_COVER -> R.string.field_has_cover
+        else -> R.string.field_none
+    }
+}
+
 @Composable
 private fun DiffRow(
-    fieldName: String,
+    field: MetadataField,
     oldValue: String?,
     newValue: String?,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = fieldName,
+            text = stringResource(field.labelRes()),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary
         )
         if (oldValue != null) {
             Text(
-                text = stringResource(R.string.original_value, oldValue),
+                text = stringResource(
+                    R.string.original_value,
+                    if (EditValue.isToken(oldValue)) stringResource(EditValue.tokenRes(oldValue)) else oldValue
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
             )
         }
         if (newValue != null) {
             Text(
-                text = stringResource(R.string.new_value, newValue),
+                text = stringResource(
+                    R.string.new_value,
+                    if (EditValue.isToken(newValue)) stringResource(EditValue.tokenRes(newValue)) else newValue
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -227,53 +265,71 @@ private fun DiffRow(
     }
 }
 
+private fun MetadataField.labelRes(): Int = when (this) {
+    MetadataField.TITLE -> R.string.field_title
+    MetadataField.ARTIST -> R.string.field_artist
+    MetadataField.ALBUM -> R.string.field_album
+    MetadataField.ALBUM_ARTIST -> R.string.field_album_artist
+    MetadataField.YEAR -> R.string.field_year
+    MetadataField.GENRE -> R.string.field_genre
+    MetadataField.TRACK_NUMBER -> R.string.field_track
+    MetadataField.DISC_NUMBER -> R.string.field_disc
+    MetadataField.COMPOSER -> R.string.field_composer
+    MetadataField.LYRICIST -> R.string.field_lyricist
+    MetadataField.CONDUCTOR -> R.string.field_lyricist // conductor falls back to lyricist label
+    MetadataField.COMMENT -> R.string.field_comment
+    MetadataField.LYRICS -> R.string.field_lyrics
+    MetadataField.ALBUM_ART -> R.string.field_cover
+}
+
 private fun computeChangedFields(
     original: AudioMetadata,
     new: AudioMetadata
-): Map<String, Pair<String?, String?>> {
-    val changes = mutableMapOf<String, Pair<String?, String?>>()
+): Map<MetadataField, Pair<String?, String?>> {
+    val changes = mutableMapOf<MetadataField, Pair<String?, String?>>()
 
     if (original.title != new.title) {
-        changes["标题"] = original.title to new.title
+        changes[MetadataField.TITLE] = original.title to new.title
     }
     if (original.artist != new.artist) {
-        changes["艺术家"] = original.artist to new.artist
+        changes[MetadataField.ARTIST] = original.artist to new.artist
     }
     if (original.album != new.album) {
-        changes["专辑"] = original.album to new.album
+        changes[MetadataField.ALBUM] = original.album to new.album
     }
     if (original.albumArtist != new.albumArtist) {
-        changes["专辑艺术家"] = original.albumArtist to new.albumArtist
+        changes[MetadataField.ALBUM_ARTIST] = original.albumArtist to new.albumArtist
     }
     if (original.year != new.year) {
-        changes["年份"] = original.year to new.year
+        changes[MetadataField.YEAR] = original.year to new.year
     }
     if (original.genre != new.genre) {
-        changes["流派"] = original.genre to new.genre
+        changes[MetadataField.GENRE] = original.genre to new.genre
     }
     if (original.trackNumber != new.trackNumber) {
-        changes["曲目号"] = original.trackNumber?.toString() to new.trackNumber?.toString()
+        changes[MetadataField.TRACK_NUMBER] = original.trackNumber?.toString() to new.trackNumber?.toString()
     }
     if (original.discNumber != new.discNumber) {
-        changes["碟片号"] = original.discNumber?.toString() to new.discNumber?.toString()
+        changes[MetadataField.DISC_NUMBER] = original.discNumber?.toString() to new.discNumber?.toString()
     }
     if (original.composer != new.composer) {
-        changes["作曲家"] = original.composer to new.composer
+        changes[MetadataField.COMPOSER] = original.composer to new.composer
     }
     if (original.lyricist != new.lyricist) {
-        changes["作词人"] = original.lyricist to new.lyricist
+        changes[MetadataField.LYRICIST] = original.lyricist to new.lyricist
     }
     if (original.comment != new.comment) {
-        changes["注释"] = original.comment to new.comment
+        changes[MetadataField.COMMENT] = original.comment to new.comment
     }
     if (original.lyrics != new.lyrics) {
-        changes["歌词"] = (if (original.lyrics.isNullOrBlank()) "无" else "有歌词") to
-                        (if (new.lyrics.isNullOrBlank()) "无" else "有歌词")
+        changes[MetadataField.LYRICS] =
+            (if (original.lyrics.isNullOrBlank()) EditValue.NO_LYRICS else EditValue.HAS_LYRICS) to
+            (if (new.lyrics.isNullOrBlank()) EditValue.NO_LYRICS else EditValue.HAS_LYRICS)
     }
     if (original.albumArt != null && new.albumArt == null) {
-        changes["封面"] = "有封面" to "无封面"
+        changes[MetadataField.ALBUM_ART] = EditValue.HAS_COVER to EditValue.NO_COVER
     } else if (original.albumArt == null && new.albumArt != null) {
-        changes["封面"] = "无封面" to "有封面"
+        changes[MetadataField.ALBUM_ART] = EditValue.NO_COVER to EditValue.HAS_COVER
     }
 
     return changes
@@ -286,10 +342,12 @@ private fun formatTimestamp(timestamp: Long): String {
 
     return when {
         isSameDay(now, date) -> {
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp)).let { "今天 $it" }
+            val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
+            stringResource(R.string.today_prefix, time)
         }
         isYesterday(now, date) -> {
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp)).let { "昨天 $it" }
+            val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
+            stringResource(R.string.yesterday_prefix, time)
         }
         isSameYear(now, date) -> {
             SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(timestamp))

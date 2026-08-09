@@ -38,6 +38,8 @@ enum class MetadataField {
     CONDUCTOR,
     COMMENT,
     LYRICS,
+    TRACK_NUMBER,
+    DISC_NUMBER,
     ALBUM_ART
 }
 

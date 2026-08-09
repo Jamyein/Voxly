@@ -420,3 +420,20 @@
 ## 85. 审查发现的"重复封装"很多是分层——查 import 方向再定性，别急着删
 - 报告里 `netease/` vs `wangy/`、`qqmusic/` vs `tengx/` 看似同名服务双封装。逐个读头部 import 后发现是两层：`netease/NetEaseMetadataRepository` import `wangy/WangyRepository`（业务层包装传输层），`qqmusic/` 同样包装 `tengx/`。命名规律是底层用内部代号、高层用品牌名——历史命名而非重复。零代码改动，只更新了 `data/remote/AGENTS.md` 文档化边界。
 - Rule: 定性"重复代码"前必须确认调用方向（谁 import 谁、DI 里谁注入谁）；两个同名服务包如果一个是另一个的依赖，是分层不是重复，删了会破。文档化边界（AGENTS.md）即可，别为了"去重"重构。
+
+## 86. 文件写入的原子性契约：direct 路径必须临时文件 + rename；SAF recreate 回退必须"先建后删"
+- 审查发现 `updateMetadataDirect` 用 `ParcelFileDescriptor.open(file, MODE_READ_WRITE)` **原地写原文件**——进程中途死亡/断电则用户音乐文件半写损坏。而 SAF 路径 `doSafUpdate` 的正确模式是"临时文件 + 流式回写"，且其 recreate 回退是**先 deleteDocument 再 createDocument**——create 失败则文件已删（数据丢失）。
+- 修复：(1) direct 路径改为同目录临时文件（`.name.voxly-tmp`，隐藏点文件避免扫描器干扰）+ TagLib 编辑 + `renameTo` 原子替换，finally 清理临时文件；顺带修复 album art 复用已 detached fd 的隐患（改重新打开 fd，对齐 doSafUpdate）；(2) SAF recreate 回退改为"先 createDocument 并完整写入，成功后才 deleteDocument（best-effort）"——旧文件残留远好于文件丢失。
+- Rule: 任何"修改用户文件"的路径都要回答"进程中途死掉会发生什么"。两个必守契约：同文件系统内 `rename` 是原子替换的（direct 路径必须用临时文件 + rename，绝不能原地写）；"重建"类回退必须"先建新、写满、再删旧"，顺序反了就丢数据。文件写入边界（`updateMetadata`）加 per-path Mutex 串行化，防编辑器/批量/ReplayGain/歌词四入口并发写同一文件。
+
+## 87. 给枚举加值时，所有 exhaustive when 会集体报错——先 grep 全部 when 再动枚举
+- 给 `MetadataEditorState.MetadataField` 补 `TRACK_NUMBER`/`DISC_NUMBER`（供 EditHistorySheet 用）后，`MetadataEditorViewModel` 3 处 exhaustive `when` 同时编译失败。MetadataEditorDialogs 里那处有 `else -> null` 不受影响——差别只在"是否穷举"。逐一补分支（TRACK_NUMBER → `copy(trackNumber = value.toIntOrNull())` 等）后通过。
+- Rule: 修改 enum 前先 `grep -rn "when (.*$ENUM\|when.*field"` 找所有穷举点；有 `else` 的不用动，没 `else` 的必须补分支。这是"加枚举值"的最小改动清单。另一个同类坑：脚本判断资源是否存在用 `"<string name=\"X\">"` 精确匹配，不要用 `"X" in content`——子串（如 `batch_unified_field_title` 含 `field_title`）会误判已存在导致块未写入。
+
+## 88. 硬编码字符串迁移到资源后，map key 从中文 String 改成枚举——渲染端的分隔符/时间前缀/状态值都要一起迁
+- EditHistorySheet 的 `computeChangedFields` 原来用中文字符串（"标题""艺术家"…）当 Map<String, Pair> 的 key，值里还有 "无"/"有歌词"/"有封面" 状态文本、keys.joinToString("、")、formatTimestamp 的 "今天 $it"/"昨天 $it"。只把 key 换成资源 ID 会连锁出问题：(1) key 显示在 Text 里需要资源，但 map key 是 String 无法直接持资源 ID——key 改成 `MetadataField` 枚举（顺带给枚举补缺的 TRACK_NUMBER/DISC_NUMBER 值）；(2) 状态值用 `EditValue` 常量 token（`__editvalue_*__`）在渲染时翻译；(3) joinToString 分隔符与时间前缀用资源。
+- Rule: "硬编码中文 → 资源"迁移的正确顺序：先看字符串的角色（纯显示 vs map key vs 格式化前缀），map key 一律改枚举/常量（可携带 @StringRes 映射），状态类值用 token 或布尔，格式化用 `%s` 占位资源；`stringResource` 不能在非 @Composable lambda（如 joinToString 内）里调用——取 `LocalContext.current.resources` 后 `getString()` 解决。`formatTimestamp` 已是 @Composable 可直接用 `stringResource`。
+
+## 89. 审查"flag 是否有理由"用 git log -S；无法本地验证的构建配置改动（release 签名）保守保留
+- `android.r8.strictFullModeForKeepRules=false` 通过 `git log -S` 追到是 CI workflow 提交顺带加入，无明确理由。但移除它需要 release 签名环境实际验证 R8 行为（序列化/JNI keep 规则在 strict 模式下的差异），本地无签名无法构建 release。保守决定：保留 flag，在报告中记录"需签名环境验证后才能移除"，不盲改。
+- Rule: 评估"可疑配置 flag"先 `git log -S <flag>` 找引入提交和理由；若改动需要无法本地复现的构建条件（签名 release、真机），保守保留 + 记录验证前置条件，不要为了"理论最优"引入无法验证的风险。同理 baseline profile 追加类级规则（`HSPLcom/.../Class`）比方法签名安全——签名会因重构失效而类级规则始终有效。

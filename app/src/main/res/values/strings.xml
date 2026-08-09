@@ -654,4 +654,83 @@
     <string name="source_status_error">✗</string>
     <string name="source_status_searching">…</string>
 
+    <!-- Lyrics Poster Shapes -->
+    <string name="poster_shape_rounded_16">Rounded 16</string>
+    <string name="poster_shape_rounded_28">Rounded 28</string>
+    <string name="poster_shape_circle">Circle</string>
+    <string name="poster_shape_square">Square</string>
+    <string name="poster_shape_sunny">Sunny</string>
+    <string name="poster_shape_cookie">Cookie</string>
+    <string name="poster_shape_starburst">Starburst</string>
+    <string name="poster_shape_oval">Oval</string>
+    <string name="poster_shape_hexagon">Hexagon</string>
+    <string name="poster_shape_diamond">Diamond</string>
+    <string name="poster_shape_pill">Pill</string>
+    <string name="poster_shape_heart">Heart</string>
+    <string name="poster_shape_flower">Flower</string>
+    <string name="poster_shape_gem">Gem</string>
+
+
+    <!-- Poster Settings (migrated from hardcoded Chinese, review round 2 P1) -->
+    <string name="poster_style_title">Poster Style</string>
+    <string name="poster_style_card">Card</string>
+    <string name="poster_style_immersive">Immersive</string>
+    <string name="poster_style_typography">Minimal</string>
+    <string name="poster_style_collage">Collage</string>
+    <string name="poster_style_neon">Neon</string>
+    <string name="poster_style_editorial">Editorial</string>
+    <string name="poster_shape_title">Cover Shape</string>
+    <string name="poster_shape_standard">Standard</string>
+    <string name="poster_shape_creative">Creative</string>
+    <string name="poster_theme_title">Color Theme</string>
+    <string name="poster_theme_muted">Muted</string>
+    <string name="poster_theme_vibrant">Vibrant</string>
+    <string name="poster_theme_blurred">Blurred Cover</string>
+    <string name="poster_theme_gradient">Gradient</string>
+    <string name="poster_theme_custom">Custom</string>
+    <string name="poster_font_title">Font Settings</string>
+    <string name="poster_font_regular">Regular</string>
+    <string name="poster_font_bold">Bold</string>
+    <string name="poster_font_size_title">Font Size</string>
+    <string name="poster_font_size_small">Small</string>
+    <string name="poster_font_size_large">Large</string>
+    <string name="poster_layout_title">Layout Options</string>
+    <string name="poster_align_title">Lyrics Alignment</string>
+    <string name="poster_align_start">Start</string>
+    <string name="poster_align_center">Center</string>
+    <string name="poster_watermark_title">Watermark Position</string>
+    <string name="poster_watermark_left">Left</string>
+    <string name="poster_watermark_right">Right</string>
+    <string name="poster_spacing_title">Line Spacing</string>
+    <string name="poster_spacing_tight">Tight</string>
+    <string name="poster_spacing_relaxed">Relaxed</string>
+    <string name="poster_show_watermark">Show Watermark</string>
+    <string name="poster_export_title">Export Settings</string>
+    <string name="poster_export_size_title">Image Size</string>
+    <string name="poster_export_size_original">Original</string>
+    <string name="poster_export_size_hd">HD 2x</string>
+    <string name="poster_export_format_title">Image Format</string>
+
+    <!-- Edit History fields (migrated from hardcoded Chinese, review round 2 P1) -->
+    <string name="field_title">Title</string>
+    <string name="field_artist">Artist</string>
+    <string name="field_album">Album</string>
+    <string name="field_album_artist">Album Artist</string>
+    <string name="field_year">Year</string>
+    <string name="field_genre">Genre</string>
+    <string name="field_track">Track</string>
+    <string name="field_disc">Disc</string>
+    <string name="field_composer">Composer</string>
+    <string name="field_lyricist">Lyricist</string>
+    <string name="field_comment">Comment</string>
+    <string name="field_lyrics">Lyrics</string>
+    <string name="field_cover">Cover</string>
+    <string name="field_none">None</string>
+    <string name="field_has_lyrics">Has lyrics</string>
+    <string name="field_no_lyrics">No lyrics</string>
+    <string name="field_has_cover">Has cover</string>
+    <string name="field_no_cover">No cover</string>
+    <string name="today_prefix">Today %s</string>
+    <string name="yesterday_prefix">Yesterday %s</string>
+    <string name="list_separator">, </string>
 </resources>

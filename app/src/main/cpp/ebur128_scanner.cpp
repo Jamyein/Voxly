@@ -55,6 +55,13 @@ Java_com_voxly_data_local_replaygain_native_EbuR128NativeScanner_nativeCreate(
     int mode = EBUR128_MODE_I | EBUR128_MODE_SAMPLE_PEAK | EBUR128_MODE_HISTOGRAM;
     if (true_peak) mode |= EBUR128_MODE_TRUE_PEAK;
 
+    // Guard against invalid parameters (review round 2, P0-4): channels=0 would
+    // later divide by zero in nativeProcessFrames (chunkSize / state->channels).
+    if (channels <= 0 || sample_rate <= 0) {
+        LOGE("nativeCreate: invalid params ch=%d sr=%d", channels, sample_rate);
+        return 0;
+    }
+
     int ebur_channels = (channels == 1 && dual_mono) ? 2 : channels;
 
     ebur128_state* ebur = ebur128_init(ebur_channels, sample_rate, mode);
@@ -90,6 +97,7 @@ Java_com_voxly_data_local_replaygain_native_EbuR128NativeScanner_nativeProcessFr
 ) {
     auto* state = reinterpret_cast<ScannerState*>(scannerPtr);
     if (!state || !state->ebur) return;
+    if (state->channels <= 0 || frameCount < 0) return;
 
     // Use GetShortArrayRegion instead of GetShortArrayElements + ReleaseShortArrayElements
     // This reduces 2 JNI calls to 1 and avoids copy

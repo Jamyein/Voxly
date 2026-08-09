@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import com.voxly.R
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -64,7 +66,7 @@ internal fun StyleSelector(
             modifier = Modifier.padding(16.dp)
         ) {
             Text(
-                text = "海报风格",
+                text = stringResource(R.string.poster_style_title),
                 style = MaterialTheme.typography.titleMedium
             )
 
@@ -111,7 +113,7 @@ private fun StyleOptionCard(
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = style.displayName,
+            text = stringResource(style.displayNameRes),
             style = MaterialTheme.typography.labelSmall,
             color = if (isSelected) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.onSurfaceVariant
@@ -119,14 +121,14 @@ private fun StyleOptionCard(
     }
 }
 
-private val PosterStyle.displayName: String
+private val PosterStyle.displayNameRes: Int
     get() = when (this) {
-        PosterStyle.CARD -> "卡片"
-        PosterStyle.IMMERSIVE -> "沉浸式"
-        PosterStyle.TYPOGRAPHY -> "极简"
-        PosterStyle.COLLAGE -> "拼贴"
-        PosterStyle.NEON -> "霓虹"
-        PosterStyle.EDITORIAL -> "杂志"
+        PosterStyle.CARD -> R.string.poster_style_card
+        PosterStyle.IMMERSIVE -> R.string.poster_style_immersive
+        PosterStyle.TYPOGRAPHY -> R.string.poster_style_typography
+        PosterStyle.COLLAGE -> R.string.poster_style_collage
+        PosterStyle.NEON -> R.string.poster_style_neon
+        PosterStyle.EDITORIAL -> R.string.poster_style_editorial
     }
 
 /**
@@ -341,14 +343,14 @@ internal fun ShapeSelector(
             modifier = Modifier.padding(16.dp)
         ) {
             Text(
-                text = "封面形状",
+                text = stringResource(R.string.poster_shape_title),
                 style = MaterialTheme.typography.titleMedium
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "标准",
+                text = stringResource(R.string.poster_shape_standard),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -375,7 +377,7 @@ internal fun ShapeSelector(
             ) {}
 
             Text(
-                text = "创意",
+                text = stringResource(R.string.poster_shape_creative),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -405,7 +407,7 @@ private fun ShapeChip(
     FilterChip(
         selected = isSelected,
         onClick = onClick,
-        label = { Text(shape.getDisplayName()) },
+        label = { Text(stringResource(shape.getDisplayNameRes())) },
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -429,7 +431,7 @@ internal fun ColorThemeSelector(
             modifier = Modifier.padding(16.dp)
         ) {
             Text(
-                text = "颜色主题",
+                text = stringResource(R.string.poster_theme_title),
                 style = MaterialTheme.typography.titleMedium
             )
 
@@ -441,31 +443,31 @@ internal fun ColorThemeSelector(
                 FilterChip(
                     selected = selectedTheme == PosterColorTheme.MUTED,
                     onClick = { onThemeSelected(PosterColorTheme.MUTED) },
-                    label = { Text("柔和") }
+                    label = { Text(stringResource(R.string.poster_theme_muted)) }
                 )
 
                 FilterChip(
                     selected = selectedTheme == PosterColorTheme.VIBRANT,
                     onClick = { onThemeSelected(PosterColorTheme.VIBRANT) },
-                    label = { Text("鲜艳") }
+                    label = { Text(stringResource(R.string.poster_theme_vibrant)) }
                 )
 
                 FilterChip(
                     selected = selectedTheme == PosterColorTheme.BLURRED_COVER,
                     onClick = { onThemeSelected(PosterColorTheme.BLURRED_COVER) },
-                    label = { Text("模糊封面") }
+                    label = { Text(stringResource(R.string.poster_theme_blurred)) }
                 )
 
                 FilterChip(
                     selected = selectedTheme == PosterColorTheme.GRADIENT,
                     onClick = { onThemeSelected(PosterColorTheme.GRADIENT) },
-                    label = { Text("渐变色") }
+                    label = { Text(stringResource(R.string.poster_theme_gradient)) }
                 )
 
                 FilterChip(
                     selected = selectedTheme == PosterColorTheme.CUSTOM,
                     onClick = { onThemeSelected(PosterColorTheme.CUSTOM) },
-                    label = { Text("自定义") }
+                    label = { Text(stringResource(R.string.poster_theme_custom)) }
                 )
             }
 
@@ -521,7 +523,7 @@ internal fun FontSettingsSection(
             modifier = Modifier.padding(16.dp)
         ) {
             Text(
-                text = "字体设置",
+                text = stringResource(R.string.poster_font_title),
                 style = MaterialTheme.typography.titleMedium
             )
 
@@ -533,20 +535,20 @@ internal fun FontSettingsSection(
                 FilterChip(
                     selected = fontWeight == PosterFontWeight.REGULAR,
                     onClick = { onFontWeightChange(PosterFontWeight.REGULAR) },
-                    label = { Text("常规") }
+                    label = { Text(stringResource(R.string.poster_font_regular)) }
                 )
 
                 FilterChip(
                     selected = fontWeight == PosterFontWeight.BOLD,
                     onClick = { onFontWeightChange(PosterFontWeight.BOLD) },
-                    label = { Text("粗体") }
+                    label = { Text(stringResource(R.string.poster_font_bold)) }
                 )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "字体大小",
+                text = stringResource(R.string.poster_font_size_title),
                 style = MaterialTheme.typography.labelMedium
             )
 
@@ -555,7 +557,7 @@ internal fun FontSettingsSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "小",
+                    text = stringResource(R.string.poster_font_size_small),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.width(32.dp)
                 )
@@ -568,7 +570,7 @@ internal fun FontSettingsSection(
                 )
 
                 Text(
-                    text = "大",
+                    text = stringResource(R.string.poster_font_size_large),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.width(32.dp),
                     textAlign = TextAlign.End
@@ -598,7 +600,7 @@ internal fun LayoutOptionsSection(
             modifier = Modifier.padding(16.dp)
         ) {
             Text(
-                text = "布局选项",
+                text = stringResource(R.string.poster_layout_title),
                 style = MaterialTheme.typography.titleMedium
             )
 
@@ -606,7 +608,7 @@ internal fun LayoutOptionsSection(
 
             if (showLyricsAlignment) {
                 Text(
-                    text = "歌词对齐",
+                    text = stringResource(R.string.poster_align_title),
                     style = MaterialTheme.typography.labelMedium
                 )
 
@@ -617,13 +619,13 @@ internal fun LayoutOptionsSection(
                     FilterChip(
                         selected = lyricsAlignment == LyricsAlignment.START,
                         onClick = { onAlignmentChange(LyricsAlignment.START) },
-                        label = { Text("左对齐") }
+                        label = { Text(stringResource(R.string.poster_align_start)) }
                     )
 
                     FilterChip(
                         selected = lyricsAlignment == LyricsAlignment.CENTER,
                         onClick = { onAlignmentChange(LyricsAlignment.CENTER) },
-                        label = { Text("居中") }
+                        label = { Text(stringResource(R.string.poster_align_center)) }
                     )
                 }
 
@@ -632,7 +634,7 @@ internal fun LayoutOptionsSection(
 
             if (showWatermarkPosition) {
                 Text(
-                    text = "水印位置",
+                    text = stringResource(R.string.poster_watermark_title),
                     style = MaterialTheme.typography.labelMedium
                 )
 
@@ -643,13 +645,13 @@ internal fun LayoutOptionsSection(
                     FilterChip(
                         selected = watermarkPosition == WatermarkPosition.START,
                         onClick = { onWatermarkPositionChange(WatermarkPosition.START) },
-                        label = { Text("左侧") }
+                        label = { Text(stringResource(R.string.poster_watermark_left)) }
                     )
 
                     FilterChip(
                         selected = watermarkPosition == WatermarkPosition.END,
                         onClick = { onWatermarkPositionChange(WatermarkPosition.END) },
-                        label = { Text("右侧") }
+                        label = { Text(stringResource(R.string.poster_watermark_right)) }
                     )
                 }
 
@@ -657,7 +659,7 @@ internal fun LayoutOptionsSection(
             }
 
             Text(
-                text = "行间距",
+                text = stringResource(R.string.poster_spacing_title),
                 style = MaterialTheme.typography.labelMedium
             )
 
@@ -666,7 +668,7 @@ internal fun LayoutOptionsSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "紧凑",
+                    text = stringResource(R.string.poster_spacing_tight),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.width(48.dp)
                 )
@@ -679,7 +681,7 @@ internal fun LayoutOptionsSection(
                 )
 
                 Text(
-                    text = "宽松",
+                    text = stringResource(R.string.poster_spacing_relaxed),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.width(48.dp),
                     textAlign = TextAlign.End
@@ -707,7 +709,7 @@ internal fun WatermarkToggle(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "显示水印",
+                text = stringResource(R.string.poster_show_watermark),
                 style = MaterialTheme.typography.titleMedium
             )
 
@@ -738,14 +740,14 @@ internal fun ExportSettingsSection(
             modifier = Modifier.padding(16.dp)
         ) {
             Text(
-                text = "导出设置",
+                text = stringResource(R.string.poster_export_title),
                 style = MaterialTheme.typography.titleMedium
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "图片尺寸",
+                text = stringResource(R.string.poster_export_size_title),
                 style = MaterialTheme.typography.labelMedium
             )
 
@@ -756,20 +758,20 @@ internal fun ExportSettingsSection(
                 FilterChip(
                     selected = exportScale == 1f,
                     onClick = { onScaleSelected(1f) },
-                    label = { Text("原尺寸") }
+                    label = { Text(stringResource(R.string.poster_export_size_original)) }
                 )
 
                 FilterChip(
                     selected = exportScale == 2f,
                     onClick = { onScaleSelected(2f) },
-                    label = { Text("高清 2x") }
+                    label = { Text(stringResource(R.string.poster_export_size_hd)) }
                 )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "图片格式",
+                text = stringResource(R.string.poster_export_format_title),
                 style = MaterialTheme.typography.labelMedium
             )
 

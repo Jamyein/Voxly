@@ -65,3 +65,15 @@ HSPLcom/voxly/data/local/cover/CoverUriProvider;->getCoverUri(Ljava/lang/Long;Lj
 HSPLcom/voxly/data/local/audio/AudioRepositoryImpl;->getAudioFiles(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 HSPLcom/voxly/data/local/audio/AudioRepositoryImpl;->getAlbums(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 HSPLcom/voxly/presentation/viewmodel/AlbumViewModel;->refresh(Z)V
+HSPLcom/voxly/data/local/AudioFileScanner
+HSPLcom/voxly/data/local/scanner/MediaStoreDataSource
+HSPLcom/voxly/data/local/scanner/AlbumArtistAggregator
+HSPLcom/voxly/core/util/CrashReporter
+HSPLcom/voxly/core/util/CrashHandler
+HSPLcom/voxly/core/util/MainThreadWatchdog
+HSPLcom/voxly/data/local/AndroidMemoryPressureMonitor
+HSPLcom/voxly/data/local/metadata/TagLibMetadataUtils
+HSPLcom/voxly/data/local/replaygain/ReplayGainScanner
+HSPLcom/voxly/data/local/metadata/lightweight/LightweightMetadataParser
+HSPLcom/voxly/data/repository/AudioRepositoryImpl
+HSPLcom/voxly/data/local/MusicLibraryCache

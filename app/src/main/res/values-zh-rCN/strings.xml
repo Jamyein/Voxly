@@ -497,4 +497,83 @@
     <string name="artist_separators">艺术家分隔符</string>
     <string name="artist_separators_summary">用于分割艺术家名称的字符，默认 &amp; \\</string>
 
+
+    <!-- Lyrics Poster Shapes -->
+    <string name="poster_shape_rounded_16">圆角 16</string>
+    <string name="poster_shape_rounded_28">圆角 28</string>
+    <string name="poster_shape_circle">圆形</string>
+    <string name="poster_shape_square">方形</string>
+    <string name="poster_shape_sunny">太阳</string>
+    <string name="poster_shape_cookie">饼干</string>
+    <string name="poster_shape_starburst">星形</string>
+    <string name="poster_shape_oval">椭圆</string>
+    <string name="poster_shape_hexagon">六边形</string>
+    <string name="poster_shape_diamond">菱形</string>
+    <string name="poster_shape_pill">药丸</string>
+    <string name="poster_shape_heart">心形</string>
+    <string name="poster_shape_flower">花朵</string>
+    <string name="poster_shape_gem">宝石</string>
+
+    <!-- Poster Settings (migrated from hardcoded Chinese, review round 2 P1) -->
+    <string name="poster_style_title">海报风格</string>
+    <string name="poster_style_card">卡片</string>
+    <string name="poster_style_immersive">沉浸式</string>
+    <string name="poster_style_typography">极简</string>
+    <string name="poster_style_collage">拼贴</string>
+    <string name="poster_style_neon">霓虹</string>
+    <string name="poster_style_editorial">杂志</string>
+    <string name="poster_shape_title">封面形状</string>
+    <string name="poster_shape_standard">标准</string>
+    <string name="poster_shape_creative">创意</string>
+    <string name="poster_theme_title">颜色主题</string>
+    <string name="poster_theme_muted">柔和</string>
+    <string name="poster_theme_vibrant">鲜艳</string>
+    <string name="poster_theme_blurred">模糊封面</string>
+    <string name="poster_theme_gradient">渐变色</string>
+    <string name="poster_theme_custom">自定义</string>
+    <string name="poster_font_title">字体设置</string>
+    <string name="poster_font_regular">常规</string>
+    <string name="poster_font_bold">粗体</string>
+    <string name="poster_font_size_title">字体大小</string>
+    <string name="poster_font_size_small">小</string>
+    <string name="poster_font_size_large">大</string>
+    <string name="poster_layout_title">布局选项</string>
+    <string name="poster_align_title">歌词对齐</string>
+    <string name="poster_align_start">左对齐</string>
+    <string name="poster_align_center">居中</string>
+    <string name="poster_watermark_title">水印位置</string>
+    <string name="poster_watermark_left">左侧</string>
+    <string name="poster_watermark_right">右侧</string>
+    <string name="poster_spacing_title">行间距</string>
+    <string name="poster_spacing_tight">紧凑</string>
+    <string name="poster_spacing_relaxed">宽松</string>
+    <string name="poster_show_watermark">显示水印</string>
+    <string name="poster_export_title">导出设置</string>
+    <string name="poster_export_size_title">图片尺寸</string>
+    <string name="poster_export_size_original">原尺寸</string>
+    <string name="poster_export_size_hd">高清 2x</string>
+    <string name="poster_export_format_title">图片格式</string>
+
+    <!-- Edit History fields (migrated from hardcoded Chinese, review round 2 P1) -->
+    <string name="field_title">标题</string>
+    <string name="field_artist">艺术家</string>
+    <string name="field_album">专辑</string>
+    <string name="field_album_artist">专辑艺术家</string>
+    <string name="field_year">年份</string>
+    <string name="field_genre">流派</string>
+    <string name="field_track">曲目号</string>
+    <string name="field_disc">碟片号</string>
+    <string name="field_composer">作曲家</string>
+    <string name="field_lyricist">作词人</string>
+    <string name="field_comment">注释</string>
+    <string name="field_lyrics">歌词</string>
+    <string name="field_cover">封面</string>
+    <string name="field_none">无</string>
+    <string name="field_has_lyrics">有歌词</string>
+    <string name="field_no_lyrics">无歌词</string>
+    <string name="field_has_cover">有封面</string>
+    <string name="field_no_cover">无封面</string>
+    <string name="today_prefix">今天</string>
+    <string name="yesterday_prefix">昨天</string>
+    <string name="list_separator">、</string>
 </resources>
