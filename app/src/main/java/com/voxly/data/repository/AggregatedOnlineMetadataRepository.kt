@@ -30,7 +30,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.sync.Semaphore
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -61,9 +60,6 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
     private val netEaseMetadataRepository: NetEaseMetadataRepository,
     private val qqMusicMetadataRepository: QQMusicMetadataRepository
 ) : OnlineMetadataRepository {
-
-    // Semaphore to limit concurrent detail/lyrics fetching (max 5 concurrent)
-    private val detailSemaphore = Semaphore(5)
 
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -704,23 +700,6 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
         return qqMusicStrategy.searchByArtistAlbum(artist, album, getOnlineSourceSettings().requestLimit)
     }
 
-    /**
-     * Checks if two releases are likely the same based on title similarity.
-     */
-    private fun isSimilarRelease(release1: OnlineRelease, release2: OnlineRelease): Boolean {
-        val title1 = release1.title.lowercase().trim()
-        val title2 = release2.title.lowercase().trim()
-        
-        if (title1 == title2) return true
-        
-        if (title1.contains(title2) || title2.contains(title1)) return true
-        
-        val artist1 = release1.artist.lowercase().trim()
-        val artist2 = release2.artist.lowercase().trim()
-        
-        return artist1 == artist2 && (title1.contains(title2) || title2.contains(title1))
-    }
-
     private fun finalizeReleaseResults(
         releases: List<OnlineRelease>,
         artist: String,
@@ -832,35 +811,6 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
                querySimplifiedNoSpaces.contains(resultSimplifiedNoSpaces)
     }
 
-    private fun matchesTitle(queryTitle: String, resultTitle: String): Boolean {
-        val normalizedQuery = queryTitle.removeBracketContent()
-        val normalizedResult = resultTitle.removeBracketContent()
-
-        if (normalizedResult.contains(normalizedQuery, ignoreCase = true) ||
-            normalizedQuery.contains(normalizedResult, ignoreCase = true)) {
-            return true
-        }
-
-        val queryNoSpaces = normalizedQuery.replace(" ", "")
-        val resultNoSpaces = normalizedResult.replace(" ", "")
-        if (queryNoSpaces.contains(resultNoSpaces, ignoreCase = true) ||
-            resultNoSpaces.contains(queryNoSpaces, ignoreCase = true)) {
-            return true
-        }
-
-        val simplifiedQuery = normalizedQuery.toSimplifiedChinese()
-        val simplifiedResult = normalizedResult.toSimplifiedChinese()
-
-        if (simplifiedResult.contains(simplifiedQuery) || simplifiedQuery.contains(simplifiedResult)) {
-            return true
-        }
-
-        val simplifiedQueryNoSpaces = simplifiedQuery.replace(" ", "")
-        val simplifiedResultNoSpaces = simplifiedResult.replace(" ", "")
-        return simplifiedResultNoSpaces.contains(simplifiedQueryNoSpaces) ||
-               simplifiedQueryNoSpaces.contains(simplifiedResultNoSpaces)
-    }
-
     private fun String.removeBracketContent(): String {
         return this
             .replace(Regex("\\([^)]*\\)"), "")
@@ -868,20 +818,6 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
             .replace(Regex("\\{[^}]*\\}"), "")
             .replace(Regex("（[^）]*）"), "")
             .trim()
-    }
-
-    private fun matchesArtist(queryArtist: String, resultArtist: String): Boolean {
-        val normalizedQuery = queryArtist.lowercase().trim()
-        val normalizedResult = resultArtist.lowercase().trim()
-        
-        if (normalizedResult.contains(normalizedQuery) || normalizedQuery.contains(normalizedResult)) {
-            return true
-        }
-        
-        val simplifiedQuery = normalizedQuery.toSimplifiedChinese()
-        val simplifiedResult = normalizedResult.toSimplifiedChinese()
-        
-        return simplifiedResult.contains(simplifiedQuery) || simplifiedQuery.contains(simplifiedResult)
     }
 
     private fun String.toSimplifiedChinese(): String {
@@ -896,10 +832,6 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
 
     private suspend fun getOnlineSourceSettings(): OnlineSourceSettings {
         return settingsFlow.value
-    }
-
-    private fun normalizeSearchLimit(limit: Int): Int {
-        return if (limit <= 0) 0 else limit.coerceIn(5, 200)
     }
 
     private fun <T> applyLimit(list: List<T>, limit: Int): List<T> {
