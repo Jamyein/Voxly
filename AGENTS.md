@@ -4,21 +4,29 @@ This is a **living knowledge base**, not a static config. Every entry has one pu
 
 ## Knowledge Distillation
 
-**How entries get in**: An agent hits an error, finds the real root cause (not the surface symptom), and writes a rule general enough to prevent future occurrences. Entries in `lesson.md` and AGENTS.md come from this same process.
+**How entries get in**: An agent hits an error, finds the real root cause (not the surface symptom), and — only if it passes the admission filter below — writes a rule general enough to prevent future occurrences. Entries in `lesson.md` and AGENTS.md come from this same process. Trivial or already-covered errors are the norm; entries are the exception.
 
 **How entries leave**: When a dependency version changes, code is refactored, or a framework fix makes a workaround obsolete — the stale entry must be removed or updated. Outdated instructions are worse than none.
 
 **What stays out**: Generic software advice ("write clean code"), obvious language conventions, long tutorials. If an agent wouldn't likely miss it, don't write it.
 
-### lesson.md update protocol (mandatory)
+### lesson.md update protocol (quality-gated, not mandatory-all)
+Record **only high-value lessons**. Not every error earns an entry — the file's value is density, and every entry must be likely to prevent a future mistake.
+
 When any error occurs (build break, crash, test failure, wrong behavior):
 1. **Diagnose root cause** — dig past the surface symptom. Ask: "What coding pattern or knowledge gap caused this?"
-2. **Extract a general rule** — express the fix as a reusable principle, not a one-off patch. The rule should prevent ANY future occurrence of the same class of error.
-3. **Append to lesson.md** using format: `N. [Root cause / what went wrong]. Rule: [Preventive principle].`
-4. **Do NOT skip** — even if the fix was trivial. The lesson is for the class of error, not the specific instance.
-5. **Existing entries are reference** — if the same root cause already has a lesson, you can skip (but verify it's truly the same).
+2. **Extract a general rule** — express the fix as a reusable principle, not a one-off patch.
+3. **Apply the admission filter** — append to `lesson.md` ONLY if ALL of these hold:
+   - **Non-obvious**: the root cause is a knowledge gap or surprising behavior a future agent would likely get wrong — not a typo/syntax slip the compiler already points at directly.
+   - **General**: prevents a whole class of errors, not this one instance.
+   - **High rediscovery cost**: silent wrong behavior, data loss, ANR/crash, or a long debugging session. A 5-minute fix with an obvious stack trace doesn't qualify.
+   - **Not already covered**: verify against existing `lesson.md`/AGENTS.md entries (same class, not just similar symptom). Same class → skip, even if the instance differed.
+4. **Merge, don't stack**: if the lesson belongs to an existing theme, merge into it (one line) instead of appending a new numbered entry. Keep the file compressed — periodic full compression is expected.
+5. Format: `N. [Root cause / what went wrong]. Rule: [Preventive principle].`
 
-**Enforcement**: A `.githooks/pre-commit` hook warns when source files change without updating `lesson.md`. Run `git config core.hooksPath .githooks` on fresh clones to enable it. If `build_verify.bat` detects a compile failure, it also prints a reminder.
+**Skip without entry**: trivial typos caught by the compiler in seconds; one-off environment issues (file locks, daemon caches) when a generic rule already exists; tool quirks whose documented workaround already covers the case.
+
+**Enforcement**: A `.githooks/pre-commit` hook warns when source files change without updating `lesson.md`. The warning is a reminder to run the admission filter, not a demand that every change produce an entry. Run `git config core.hooksPath .githooks` on fresh clones to enable it. If `build_verify.bat` detects a compile failure, it also prints a reminder.
 
 ## Read first (mandatory session checklist)
 **Before any code changes, do this in order:**
@@ -28,10 +36,10 @@ When any error occurs (build break, crash, test failure, wrong behavior):
 4. This file `repomix-output.xml` contains all the files in the repository combined into one. If user want to refactor the code, please review it first.
 
 **During the session, on every error:**
-- Append root cause + rule to `lesson.md` immediately (before fixing). See protocol above.
+- Diagnose root cause immediately (before fixing). Append to `lesson.md` only if it passes the admission filter above — most errors won't.
 
 **At session end / before commit:**
-- Check: did any error occur that isn't in `lesson.md`? If so, add it now.
+- Re-scan the session's errors against the admission filter: add or merge what passes, skip what's covered or trivial. The default is NOT to write an entry.
 
 ## Project map
 - **Single app module**: `app/` (root `foundation/`, `domain/` dirs are stale build artifacts — ignore)
