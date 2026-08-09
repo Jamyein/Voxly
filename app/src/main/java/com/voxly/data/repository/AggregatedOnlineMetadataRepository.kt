@@ -10,6 +10,7 @@ import com.voxly.data.remote.musicbrainz.MusicBrainzMetadataRepository
 import com.voxly.data.remote.itunes.ItunesMetadataRepository
 import com.voxly.data.remote.netease.NetEaseMetadataRepository
 import com.voxly.data.remote.qqmusic.QQMusicMetadataRepository
+import com.voxly.domain.model.DataSourceConfig
 import com.voxly.domain.repository.OnlineMetadataRepository
 import com.voxly.domain.repository.OnlineRelease
 import com.voxly.domain.repository.OnlineReleaseDetails
@@ -63,42 +64,42 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
 
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    @Suppress("UNCHECKED_CAST")
     private val settingsFlow: StateFlow<OnlineSourceSettings> = combine(
-        settingsDataStore.metadataSourceEnabledMusicBrainz,
-        settingsDataStore.metadataSourceEnabledITunes,
-        settingsDataStore.metadataSourceEnabledNetease,
-        settingsDataStore.metadataSourceEnabledQQMusic,
-        settingsDataStore.coverSourceEnabledMusicBrainz,
-        settingsDataStore.coverSourceEnabledITunes,
-        settingsDataStore.coverSourceEnabledNetease,
-        settingsDataStore.coverSourceEnabledQQMusic,
-        settingsDataStore.onlineSearchLimit,
-        settingsDataStore.onlineSearchLimitMusicBrainz,
-        settingsDataStore.onlineSearchLimitITunes,
-        settingsDataStore.onlineSearchLimitNetease,
-        settingsDataStore.onlineSearchLimitQQMusic,
-        settingsDataStore.metadataSourcePriority,
-        settingsDataStore.coverSourcePriority
-    ) { values ->
+        settingsDataStore.sourceConfigurations,
+        settingsDataStore.onlineSearchLimit
+    ) { configs, globalLimit ->
+        val metadataSources = configs.metadata.sources
+        val coverSources = configs.cover.sources
         OnlineSourceSettings(
-            enableMusicBrainz = values[0] as Boolean,
-            enableITunes = values[1] as Boolean,
-            enableNetease = values[2] as Boolean,
-            enableQQMusic = values[3] as Boolean,
-            coverEnableMusicBrainz = values[4] as Boolean,
-            coverEnableITunes = values[5] as Boolean,
-            coverEnableNetease = values[6] as Boolean,
-            coverEnableQQMusic = values[7] as Boolean,
-            searchLimit = values[8] as Int,
-            searchLimitMusicBrainz = values[9] as Int,
-            searchLimitITunes = values[10] as Int,
-            searchLimitNetease = values[11] as Int,
-            searchLimitQQMusic = values[12] as Int,
-            metadataPriority = values[13] as List<String>,
-            coverPriority = values[14] as List<String>
+            enableMusicBrainz = metadataSources.enabled("musicbrainz"),
+            enableITunes = metadataSources.enabled("itunes"),
+            enableNetease = metadataSources.enabled("netease"),
+            enableQQMusic = metadataSources.enabled("qq_music"),
+            coverEnableMusicBrainz = coverSources.enabled("musicbrainz"),
+            coverEnableITunes = coverSources.enabled("itunes"),
+            coverEnableNetease = coverSources.enabled("netease"),
+            coverEnableQQMusic = coverSources.enabled("qq_music"),
+            searchLimit = globalLimit,
+            searchLimitMusicBrainz = metadataSources.limit("musicbrainz", globalLimit),
+            searchLimitITunes = metadataSources.limit("itunes", globalLimit),
+            searchLimitNetease = metadataSources.limit("netease", globalLimit),
+            searchLimitQQMusic = metadataSources.limit("qq_music", globalLimit),
+            metadataPriority = metadataSources.priority(),
+            coverPriority = coverSources.priority()
         )
     }.stateIn(settingsScope, SharingStarted.Eagerly, OnlineSourceSettings.EMPTY)
+
+    /** Enabled state of a source from its typed config (default: enabled). */
+    private fun List<DataSourceConfig>.enabled(sourceId: String): Boolean =
+        find { it.sourceId == sourceId }?.enabled ?: true
+
+    /** Per-source search limit, falling back to the global default when unset. */
+    private fun List<DataSourceConfig>.limit(sourceId: String, globalLimit: Int): Int =
+        find { it.sourceId == sourceId }?.searchLimit?.takeIf { it > 0 } ?: globalLimit
+
+    /** Source ids ordered by their priority/order index. */
+    private fun List<DataSourceConfig>.priority(): List<String> =
+        sortedBy { it.order }.map { it.sourceId }
 
     /**
      * Data source preference for metadata lookup.

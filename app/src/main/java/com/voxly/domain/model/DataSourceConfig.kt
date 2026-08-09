@@ -13,6 +13,7 @@ data class DataSourceConfig(
     val sourceId: String,           // e.g., "itunes", "musicbrainz", "netease", "qq_music"
     val enabled: Boolean = true,
     val order: Int = 0,
+    val searchLimit: Int = 0,       // 0 = fall back to the global default limit
     val extraOptions: Map<String, String> = emptyMap()  // e.g., mapOf("countryCode" to "us")
 ) {
     fun getExtraOption(key: String, default: String = ""): String {

@@ -476,7 +476,13 @@ class SettingsDataStore @Inject constructor(
             } else {
                 emptyMap()
             }
-            DataSourceConfig(sourceId = sourceId, enabled = enabled, order = index, extraOptions = extraOptions)
+            DataSourceConfig(
+                sourceId = sourceId,
+                enabled = enabled,
+                order = index,
+                searchLimit = preferences.searchLimitFor(sourceId),
+                extraOptions = extraOptions
+            )
         }
 
         // Build lyrics sources
@@ -488,7 +494,12 @@ class SettingsDataStore @Inject constructor(
                 "qq_music" -> preferences[LyricsSource.ENABLED_QQ_MUSIC] ?: true
                 else -> true
             }
-            DataSourceConfig(sourceId = sourceId, enabled = enabled, order = index)
+            DataSourceConfig(
+                sourceId = sourceId,
+                enabled = enabled,
+                order = index,
+                searchLimit = preferences.searchLimitFor(sourceId)
+            )
         }
 
         // Build cover sources
@@ -505,7 +516,13 @@ class SettingsDataStore @Inject constructor(
             } else {
                 emptyMap()
             }
-            DataSourceConfig(sourceId = sourceId, enabled = enabled, order = index, extraOptions = extraOptions)
+            DataSourceConfig(
+                sourceId = sourceId,
+                enabled = enabled,
+                order = index,
+                searchLimit = preferences.searchLimitFor(sourceId),
+                extraOptions = extraOptions
+            )
         }
 
         return SourceConfigurations(
@@ -563,6 +580,15 @@ class SettingsDataStore @Inject constructor(
                         "netease" -> preferences[CoverSource.ENABLED_NETEASE] = source.enabled
                         "qq_music" -> preferences[CoverSource.ENABLED_QQ_MUSIC] = source.enabled
                     }
+                }
+            }
+
+            // Sync per-source search limit to its legacy key (limit is type-agnostic).
+            // Callers always pass the current config via copy(), so this never clobbers
+            // an unrelated value; searchLimit == 0 keeps the legacy key untouched.
+            if (source.searchLimit > 0) {
+                sourceSearchLimitKey(source.sourceId)?.let { key ->
+                    preferences[key] = normalizeOnlineSearchLimit(source.searchLimit)
                 }
             }
         }
@@ -712,6 +738,19 @@ class SettingsDataStore @Inject constructor(
     private fun normalizeOnlineSearchLimit(limit: Int): Int {
         return if (limit <= 0) 0 else limit.coerceIn(5, 200)
     }
+
+    /** Per-source search-limit legacy key, or null for unknown source ids. */
+    private fun sourceSearchLimitKey(sourceId: String): Preferences.Key<Int>? = when (sourceId) {
+        "musicbrainz" -> OnlineSearch.LIMIT_MUSICBRAINZ
+        "itunes" -> OnlineSearch.LIMIT_ITUNES
+        "netease" -> OnlineSearch.LIMIT_NETEASE
+        "qq_music" -> OnlineSearch.LIMIT_QQ_MUSIC
+        else -> null
+    }
+
+    /** Reads the per-source search limit from the legacy keys (0 = unset). */
+    private fun Preferences.searchLimitFor(sourceId: String): Int =
+        sourceSearchLimitKey(sourceId)?.let { this[it] } ?: 0
 
     suspend fun setLoggingEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { preferences ->
