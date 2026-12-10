@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -226,6 +227,15 @@ class AlbumArtistAggregator @Inject constructor(
      */
     private val aggregatorMutex = Mutex()
 
+    /**
+     * Coalescing signal for list emission. A batch edit emits one FileUpdated per
+     * file, and each emission used to re-sort every album and artist synchronously
+     * on the collector — N files meant N full sorts and N list pushes to the UI.
+     * Conflating the signal keeps bursts to one sort per idle moment (and at most
+     * one extra for events that land mid-sort).
+     */
+    private val listEmitSignal = Channel<Unit>(Channel.CONFLATED)
+
     /** Set true once the initial aggregate build has finished (cache or empty). */
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
@@ -239,6 +249,12 @@ class AlbumArtistAggregator @Inject constructor(
         // avoids ANR risk on large libraries.
         applicationScope.launch(Dispatchers.Default) {
             kickOffInitialBuild()
+        }
+
+        applicationScope.launch(Dispatchers.Default) {
+            for (unused in listEmitSignal) {
+                emitUpdatedListsNow()
+            }
         }
 
         applicationScope.launch(Dispatchers.Default) {
@@ -997,7 +1013,12 @@ class AlbumArtistAggregator @Inject constructor(
         _artistsMap.value = currentMap
     }
 
+    /** Requests a list emission; bursts are collapsed into one sort. */
     private fun emitUpdatedLists() {
+        listEmitSignal.trySend(Unit)
+    }
+
+    private fun emitUpdatedListsNow() {
         // sortKey is precomputed on each AlbumGroup at build time, so the sort
         // is O(n log n) pure string field compares — no transliteration here.
         val albumsList = _albumsMap.value.values.sortedBy { it.sortKey }
