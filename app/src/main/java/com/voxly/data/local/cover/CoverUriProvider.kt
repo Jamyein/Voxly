@@ -20,7 +20,9 @@ class CoverUriProvider @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private val contentResolver: ContentResolver = context.contentResolver
-    private val coverCacheDir = File(context.cacheDir, "covers").apply { mkdirs() }
+    // Created lazily: this class is constructed during composition by list rows, and mkdirs()
+    // must not run on the main thread.
+    private val coverCacheDir by lazy { File(context.cacheDir, "covers").apply { mkdirs() } }
 
     /**
      * Resolves the cover for a single file, closest source first:
@@ -51,6 +53,32 @@ class CoverUriProvider @Inject constructor(
         }
 
         return@withContext null
+    }
+
+    /**
+     * Cache-only, synchronous variant of [getCoverUri] for navigation call sites: never reads
+     * files, never touches MediaStore. Returns null when nothing is cached yet — the caller
+     * should navigate immediately anyway and let the destination resolve its own fallback.
+     * Waiting on [getCoverUri] before navigating was the single biggest source of "tap, then
+     * nothing happens for a beat" on first open.
+     */
+    fun peekCoverUri(albumId: Long?, filePath: String? = null): Uri? {
+        if (!filePath.isNullOrBlank()) {
+            synchronized(folderCoverCache) { folderCoverCache[filePath] }?.let { return it }
+        }
+
+        if (albumId != null && albumId > 0) {
+            val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
+            val exists = synchronized(uriExistsCache) { uriExistsCache[uri] }
+            if (exists == true) return uri
+        }
+
+        if (!filePath.isNullOrBlank()) {
+            val cached = synchronized(embeddedCoverCache) { embeddedCoverCache[filePath] }
+            if (cached != null && File(cached.path ?: "").exists()) return cached
+        }
+
+        return null
     }
 
     private fun uriExistsCached(uri: Uri): Boolean = synchronized(uriExistsCache) {

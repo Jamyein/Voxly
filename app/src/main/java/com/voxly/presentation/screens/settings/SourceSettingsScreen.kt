@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
@@ -192,8 +192,7 @@ fun SourceSettingsScreen(
                                     .calculateBottomPadding() + 24.dp
                             )
                         ) {
-                        items(state.sources, key = { it.sourceId }) { item ->
-                            val displayIndex = state.sources.indexOfFirst { it.sourceId == item.sourceId }
+                        itemsIndexed(state.sources, key = { _, item -> item.sourceId }) { displayIndex, item ->
                             val isDragging = state.draggedIndex == displayIndex
                             SourceCard(
                                 index = displayIndex,

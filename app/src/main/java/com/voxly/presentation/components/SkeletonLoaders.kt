@@ -6,8 +6,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +43,37 @@ import com.voxly.presentation.theme.LocalReducedMotion
 import com.voxly.presentation.theme.MaterialShapes
 
 private const val ShimmerSweepWidth = 200f
+
+/**
+ * One shimmer clock per skeleton screen: every [ShimmerBox] under a [SharedShimmerScope]
+ * reads the same animated value instead of driving its own infinite transition (a list
+ * skeleton otherwise runs ~40 independent clocks for the same visual sweep).
+ */
+private val LocalShimmerX = staticCompositionLocalOf<State<Float>?> { null }
+
+@Composable
+private fun rememberShimmerX(): State<Float> {
+    val infiniteTransition = rememberInfiniteTransition(label = "skeleton")
+    return infiniteTransition.animateFloat(
+        initialValue = -200f,
+        targetValue = 400f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 1200
+                (-200f at 0) using LinearEasing
+                (400f at 1200) using LinearEasing
+            },
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerX"
+    )
+}
+
+@Composable
+private fun SharedShimmerScope(content: @Composable () -> Unit) {
+    val shimmerX = rememberShimmerX()
+    CompositionLocalProvider(LocalShimmerX provides shimmerX, content = content)
+}
 
 /**
  * Material Design 3 Skeleton Loader components.
@@ -63,20 +96,7 @@ fun ShimmerBox(
         )
         return
     }
-    val infiniteTransition = rememberInfiniteTransition(label = "skeleton")
-    val shimmerX by infiniteTransition.animateFloat(
-        initialValue = -200f,
-        targetValue = 400f,
-        animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 1200
-                    (-200f at 0) using LinearEasing
-                    (400f at 1200) using LinearEasing
-                },
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmerX"
-    )
+    val shimmerX = LocalShimmerX.current ?: rememberShimmerX()
 
     val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
     val highlightColor = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -95,7 +115,7 @@ fun ShimmerBox(
             .clip(shape)
             .background(surfaceColor)
             .drawBehind {
-                translate(left = shimmerX - ShimmerSweepWidth) {
+                translate(left = shimmerX.value - ShimmerSweepWidth) {
                     drawRect(
                         brush = shimmerBrush,
                         size = Size(ShimmerSweepWidth * 2, size.height),
@@ -174,11 +194,13 @@ fun SkeletonListScreen(
     itemCount: Int = 8,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize()
-    ) {
-        items(count = itemCount, key = { it }) {
-            SkeletonListItem()
+    SharedShimmerScope {
+        LazyColumn(
+            modifier = modifier.fillMaxSize()
+        ) {
+            items(count = itemCount, key = { it }) {
+                SkeletonListItem()
+            }
         }
     }
 }

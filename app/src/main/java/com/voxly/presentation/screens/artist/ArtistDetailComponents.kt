@@ -121,13 +121,15 @@ fun HeroSection(
                     with(sharedTransitionScope) {
                         Modifier
                             .size(64.dp)
+                            // Settled shadow/clip stay outside the recorded shared element so the
+                            // target-only shadow never flashes into the overlay on pop.
+                            .shadow(4.dp, shape = avatarShape)
+                            .clip(avatarShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .sharedElement(
                                 rememberSharedContentState(key = createArtistAvatarSharedElementKey(artistName)),
                                 animatedVisibilityScope = animatedVisibilityScope
                             )
-                            .shadow(4.dp, shape = avatarShape)
-                            .clip(avatarShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
                     }
                 } else {
                     Modifier

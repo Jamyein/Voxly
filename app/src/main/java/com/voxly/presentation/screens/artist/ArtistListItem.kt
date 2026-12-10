@@ -79,11 +79,11 @@ internal fun ArtistListItem(
                 with(sharedTransitionScope) {
                     Modifier
                         .size(48.dp)
+                        .clip(MaterialShapes.Sunny.toShape())
                         .sharedElement(
                             rememberSharedContentState(key = avatarKey),
                             animatedVisibilityScope = animatedVisibilityScope
                         )
-                        .clip(MaterialShapes.Sunny.toShape())
                 }
             } else {
                 Modifier
@@ -181,13 +181,13 @@ internal fun ArtistGridItem(
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
+                        .clickable(interactionSource = interactionSource, onClick = onClick)
+                        .clip(MaterialShapes.Sunny.toShape())
+                        .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
                         .sharedElement(
                             rememberSharedContentState(key = avatarKey),
                             animatedVisibilityScope = animatedVisibilityScope
                         )
-                        .clickable(interactionSource = interactionSource, onClick = onClick)
-                        .clip(MaterialShapes.Sunny.toShape())
-                        .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
                 }
             } else {
                 Modifier

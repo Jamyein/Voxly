@@ -1,7 +1,6 @@
 package com.voxly.presentation.navigation
 
 import android.app.Activity
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -22,9 +21,6 @@ import androidx.compose.material3.adaptive.navigation3.rememberSupportingPaneSce
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -311,19 +307,19 @@ fun MP3TagNavHost() {
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    if (showNavigationBar) {
-                        // AnimatedBottomBarContainer reads the visibility state from the shared
-                        // BottomBarVisibilityController (provided by
-                        // ProvideBottomBarVisibilityController above) and animates the slot's
-                        // height in/out. When the bar is hidden the Scaffold reserves no bottom
-                        // space and the inner LazyColumn gets more vertical room to scroll through.
-                        AnimatedBottomBarContainer {
-                            FloatingToolbarNavigationBar(
-                                destinations = destinations,
-                                selectedIndex = selectedIndex,
-                                onSelect = onSelectDestination
-                            )
-                        }
+                    // Always composed: the slot must stay alive while leaving a top-level screen,
+                    // otherwise the exit animation is skipped and the bar vanishes in one frame
+                    // (and re-appears with no enter animation on return).
+                    // AnimatedBottomBarContainer also reads the scroll visibility from the shared
+                    // BottomBarVisibilityController (provided above) and animates the slot's
+                    // height in/out. When the bar is hidden the Scaffold reserves no bottom
+                    // space and the inner LazyColumn gets more vertical room to scroll through.
+                    AnimatedBottomBarContainer(visible = showNavigationBar) {
+                        FloatingToolbarNavigationBar(
+                            destinations = destinations,
+                            selectedIndex = selectedIndex,
+                            onSelect = onSelectDestination
+                        )
                     }
                 }
             ) { _ ->
@@ -362,7 +358,6 @@ private fun MP3TagNavDisplay(
     // 消除"过渡开始时目标端无图 → 占位闪烁"（专辑详情 MediaStore 场景目标端同步构造同 URI 已命中）。
     val context = LocalContext.current
     val coverUriProvider = remember(context) { CoverUriProvider(context.applicationContext) }
-    val navScope = rememberCoroutineScope()
 
     // Black-box route tracking: keep the visible screen in report headers and the log
     // stream, so crash/stall reports can say what the app was doing.
@@ -378,22 +373,20 @@ private fun MP3TagNavDisplay(
     // the pane motion follows the default spatial token and collapses under reduced motion.
     val paneBoundsSpec = rememberPaneBoundsAnimationSpec()
     val navigateToMetadataEditor: (String, String?) -> Unit = remember(
-        topLevelBackStack, coverUriProvider, navScope
+        topLevelBackStack, coverUriProvider
     ) {
         { filePath, coverTag ->
-            navScope.launch {
-                val uri = coverUriProvider.getCoverUri(albumId = null, filePath = filePath)
-                topLevelBackStack.add(
-                    MetadataEditor(filePath, coverTag ?: "", coverUri = uri?.toString() ?: "")
+            // Navigate on the same frame as the tap. The cached URI only speeds up the shared
+            // element's first frame; on a miss the editor resolves its own album-art fallback.
+            topLevelBackStack.add(
+                MetadataEditor(
+                    filePath,
+                    coverTag ?: "",
+                    coverUri = coverUriProvider.peekCoverUri(albumId = null, filePath = filePath)
+                        ?.toString() ?: ""
                 )
-            }
+            )
         }
-    }
-
-    // NavDisplay disables its own back handler when the current scene has no previous
-    // entry (cold start on a root tab). Without this, the system back gesture is swallowed.
-    BackHandler(enabled = topLevelBackStack.backStack.size == 1) {
-        (context as? Activity)?.finish()
     }
 
     NavDisplay(
@@ -476,21 +469,18 @@ private fun MP3TagNavDisplay(
                     onSearchDismiss = { showSearchSheet = false },
                     onSearchFileClick = { audioFile ->
                         showSearchSheet = false
-                        navScope.launch {
-                            // 搜索结果文件可能未在列表中渲染过——用 albumId 走与列表行完全相同的
-                            // 解析参数，folder/embedded 缓存命中或直接解析都得到列表行同款 URI。
-                            val uri = coverUriProvider.getCoverUri(
-                                audioFile.coverAlbumId,
-                                audioFile.path
+                        // Search hits may never have been rendered as a row, so the peek can
+                        // miss; the editor falls back to the album id / embedded art it loads.
+                        topLevelBackStack.add(
+                            MetadataEditor(
+                                audioFile.path,
+                                createAlbumArtSharedElementKey(audioFile.path),
+                                coverUri = coverUriProvider.peekCoverUri(
+                                    audioFile.coverAlbumId,
+                                    audioFile.path
+                                )?.toString() ?: ""
                             )
-                            topLevelBackStack.add(
-                                MetadataEditor(
-                                    audioFile.path,
-                                    createAlbumArtSharedElementKey(audioFile.path),
-                                    coverUri = uri?.toString() ?: ""
-                                )
-                            )
-                        }
+                        )
                     },
                     modifier = Modifier.fillMaxSize(),
                     sharedTransitionScope = sharedTransitionScope,
@@ -560,7 +550,7 @@ private fun MP3TagNavDisplay(
                 clazzContentKey = { key -> "ReplayGainScanner_${key.filePaths.hashCode()}" },
                 metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) { key ->
-                ReplayGainScannerEntry(key, topLevelBackStack, coverUriProvider, navScope)
+                ReplayGainScannerEntry(key, topLevelBackStack, coverUriProvider)
             }
 
             entry<OnlineMetadata>(
@@ -607,7 +597,6 @@ private fun MP3TagNavDisplay(
                     key = key,
                     topLevelBackStack = topLevelBackStack,
                     coverUriProvider = coverUriProvider,
-                    navScope = navScope,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
@@ -622,7 +611,6 @@ private fun MP3TagNavDisplay(
                     key = key,
                     topLevelBackStack = topLevelBackStack,
                     coverUriProvider = coverUriProvider,
-                    navScope = navScope,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
@@ -718,7 +706,6 @@ private fun ReplayGainScannerEntry(
     key: ReplayGainScanner,
     topLevelBackStack: TopLevelBackStack<NavKey>,
     coverUriProvider: CoverUriProvider,
-    navScope: CoroutineScope,
 ) {
     val viewModel = hiltViewModel<ReplayGainViewModel, ReplayGainViewModel.Factory>(
         creationCallback = { factory -> factory.create(key) }
@@ -727,13 +714,14 @@ private fun ReplayGainScannerEntry(
         filePaths = key.filePaths,
         onNavigateBack = { topLevelBackStack.removeLast() },
         onNavigateToMetadata = { filePath, coverTag ->
-            navScope.launch {
-                topLevelBackStack.removeLast()
-                val uri = coverUriProvider.getCoverUri(albumId = null, filePath = filePath)
-                topLevelBackStack.add(
-                    MetadataEditor(filePath, coverTag ?: "", coverUri = uri?.toString() ?: "")
+            topLevelBackStack.replaceLast(
+                MetadataEditor(
+                    filePath,
+                    coverTag ?: "",
+                    coverUri = coverUriProvider.peekCoverUri(albumId = null, filePath = filePath)
+                        ?.toString() ?: ""
                 )
-            }
+            )
         }
     )
 }
@@ -842,7 +830,6 @@ private fun AlbumDetailEntry(
     key: AlbumDetail,
     topLevelBackStack: TopLevelBackStack<NavKey>,
     coverUriProvider: CoverUriProvider,
-    navScope: CoroutineScope,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -853,15 +840,17 @@ private fun AlbumDetailEntry(
     )
     val albumOnNavigateBack = remember(topLevelBackStack) { { topLevelBackStack.removeLast(); Unit } }
     val albumOnNavigateToMetadata: (String, String?) -> Unit = remember(
-        topLevelBackStack, coverUriProvider, navScope
+        topLevelBackStack, coverUriProvider
     ) {
         { filePath: String, coverTag: String? ->
-            navScope.launch {
-                val uri = coverUriProvider.getCoverUri(albumId = null, filePath = filePath)
-                topLevelBackStack.add(
-                    MetadataEditor(filePath, coverTag ?: "", coverUri = uri?.toString() ?: "")
+            topLevelBackStack.add(
+                MetadataEditor(
+                    filePath,
+                    coverTag ?: "",
+                    coverUri = coverUriProvider.peekCoverUri(albumId = null, filePath = filePath)
+                        ?.toString() ?: ""
                 )
-            }
+            )
         }
     }
     AlbumDetailScreen(
@@ -882,7 +871,6 @@ private fun ArtistDetailEntry(
     key: ArtistDetail,
     topLevelBackStack: TopLevelBackStack<NavKey>,
     coverUriProvider: CoverUriProvider,
-    navScope: CoroutineScope,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -892,15 +880,17 @@ private fun ArtistDetailEntry(
     )
     val artistOnNavigateBack = remember(topLevelBackStack) { { topLevelBackStack.removeLast(); Unit } }
     val artistOnNavigateToMetadata: (String, String?) -> Unit = remember(
-        topLevelBackStack, coverUriProvider, navScope
+        topLevelBackStack, coverUriProvider
     ) {
         { filePath: String, coverTag: String? ->
-            navScope.launch {
-                val uri = coverUriProvider.getCoverUri(albumId = null, filePath = filePath)
-                topLevelBackStack.add(
-                    MetadataEditor(filePath, coverTag ?: "", coverUri = uri?.toString() ?: "")
+            topLevelBackStack.add(
+                MetadataEditor(
+                    filePath,
+                    coverTag ?: "",
+                    coverUri = coverUriProvider.peekCoverUri(albumId = null, filePath = filePath)
+                        ?.toString() ?: ""
                 )
-            }
+            )
         }
     }
     val artistOnNavigateToAlbumDetail = remember(topLevelBackStack) { { albumName: String, albumArtist: String? ->

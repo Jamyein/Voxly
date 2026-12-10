@@ -111,7 +111,7 @@ fun AlbumArtImage(
     modifier: Modifier = Modifier,
     size: Dp = 64.dp,
     contentScale: ContentScale = ContentScale.Crop,
-    crossfade: Boolean = true,
+    crossfade: Boolean = false,
     preResolvedUri: Uri? = null,
     shimmerWhileLoading: Boolean = true,
     clipShape: Shape? = null,
@@ -174,22 +174,25 @@ fun AlbumArtImage(
             }
         }
 
-        if (model != null && !loadFailed) {
-            val px = with(density) { size.roundToPx() }
-            val imageRequestBuilder = ImageRequest.Builder(LocalContext.current)
-                .data(model)
-                .size(px)
-                .precision(Precision.INEXACT)
-                .scale(Scale.FILL)
-                .crossfade(crossfade)
-
+        // Built once per (uri, size, crossfade): rebuilding dropped Coil's memory-cache key
+        // reuse on every recomposition of the row.
+        val px = with(density) { size.roundToPx() }
+        val imageRequest = remember(model, px, crossfade) {
             model?.let { uri ->
-                val cacheKey = uri.toString()
-                imageRequestBuilder.applySharedMemoryCache(cacheKey)
+                ImageRequest.Builder(context)
+                    .data(uri)
+                    .size(px)
+                    .precision(Precision.INEXACT)
+                    .scale(Scale.FILL)
+                    .crossfade(crossfade)
+                    .applySharedMemoryCache(uri.toString())
+                    .build()
             }
+        }
 
+        if (imageRequest != null && !loadFailed) {
             AsyncImage(
-                    model = imageRequestBuilder.build(),
+                    model = imageRequest,
                     contentDescription = contentDescription,
                     modifier = asyncModifier.focusable(false),
                     contentScale = contentScale,

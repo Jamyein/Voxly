@@ -43,6 +43,18 @@ class TopLevelBackStack<T: Any>(startKey: T) {
         updateBackStack()
     }
 
+    /**
+     * Replace the current screen with [key] in one backstack update. Used when a screen hands
+     * off to another (scanner → editor): pop-then-push would play two separate transitions and
+     * flash the screen underneath in between.
+     */
+    fun replaceLast(key: T) {
+        val stack = topLevelStacks[topLevelKey] ?: return
+        if (stack.isEmpty()) return
+        stack[stack.lastIndex] = key
+        updateBackStack()
+    }
+
     fun removeLast(): Boolean {
         val stack = topLevelStacks[topLevelKey] ?: return false
         // Pop within the current tab first.

@@ -1,5 +1,6 @@
 package com.voxly.presentation.components.scrollbar
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -24,6 +25,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -158,21 +161,28 @@ fun M3EScrollbar(
         }
 
         // -- Animated thumb offset --
-        val displayThumbOffset by animateFloatAsState(
-            targetValue = targetThumbOffset,
-            animationSpec = spring(
-                dampingRatio = THUMB_DAMPING_RATIO,
-                stiffness = config.thumbOffsetStiffness
-            ),
-            label = "thumb_offset"
-        )
-
-        // -- Settling completion check --
-        if (holder.isSettling) {
-            val listPos = state.normalizedThumbOffset * maxOffset
-            if (abs(listPos - holder.dragY) < SETTLING_THRESHOLD_PX) {
-                holder.markSettled()
+        // Driven outside composition so a fling does not recompose this subtree every frame;
+        // the thumb and bubble read the value in their draw/layout lambdas instead.
+        val thumbOffset = remember { Animatable(0f) }
+        LaunchedEffect(maxOffset) {
+            snapshotFlow { targetThumbOffset }.collectLatest { target ->
+                thumbOffset.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(
+                        dampingRatio = THUMB_DAMPING_RATIO,
+                        stiffness = config.thumbOffsetStiffness
+                    )
+                )
             }
+        }
+
+        // -- Settling completion check (writing state in composition would loop) --
+        LaunchedEffect(holder.isSettling, maxOffset) {
+            if (!holder.isSettling) return@LaunchedEffect
+            snapshotFlow { abs(state.normalizedThumbOffset * maxOffset - holder.dragY) }
+                .collect { distance ->
+                    if (distance < SETTLING_THRESHOLD_PX) holder.markSettled()
+                }
         }
 
         // -- Thumb width animation --
@@ -240,7 +250,7 @@ fun M3EScrollbar(
 
         // -- Thumb --
         ScrollbarThumb(
-            offset = displayThumbOffset,
+            offsetProvider = { thumbOffset.value },
             width = thumbWidth,
             height = with(density) { thumbHeightPx.toDp() },
             isDragging = holder.isDragging,
@@ -253,7 +263,7 @@ fun M3EScrollbar(
         if (showBubble && bubbleAlpha > 0f) {
             ScrollbarBubble(
                 text = bubbleText,
-                offset = displayThumbOffset,
+                offsetProvider = { thumbOffset.value },
                 thumbHeight = thumbHeightPx,
                 config = config,
                 scale = bubbleScale,
@@ -289,7 +299,7 @@ private fun ScrollbarTrack(
 
 @Composable
 private fun BoxScope.ScrollbarThumb(
-    offset: Float,
+    offsetProvider: () -> Float,
     width: androidx.compose.ui.unit.Dp,
     height: androidx.compose.ui.unit.Dp,
     isDragging: Boolean,
@@ -303,7 +313,7 @@ private fun BoxScope.ScrollbarThumb(
             .height(height)
             .align(Alignment.TopEnd)
             .graphicsLayer {
-                translationY = offset
+                translationY = offsetProvider()
             }
             .shadow(
                 elevation = if (isDragging) config.thumbElevation * THUMB_DRAG_ELEVATION_MULTIPLIER else config.thumbElevation,
@@ -318,7 +328,7 @@ private fun BoxScope.ScrollbarThumb(
 @Composable
 private fun BoxScope.ScrollbarBubble(
     text: String,
-    offset: Float,
+    offsetProvider: () -> Float,
     thumbHeight: Float,
     config: ScrollbarConfig,
     scale: Float,
@@ -336,7 +346,7 @@ private fun BoxScope.ScrollbarBubble(
             .offset {
                 IntOffset(
                     x = -(config.touchAreaWidth + config.bubbleHorizontalOffset).roundToPx(),
-                    y = (offset + thumbHeight / 2 - bubbleSizePx / 2).roundToInt()
+                    y = (offsetProvider() + thumbHeight / 2 - bubbleSizePx / 2).roundToInt()
                 )
             }
             .graphicsLayer {

@@ -2,7 +2,9 @@ package com.voxly.presentation.screens
 
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -798,18 +800,10 @@ private fun SettingsInlineDialogs(
                                     gap(8.dp)
                                 }
                             ) {
-                                dialogSeparatorTags.forEach { separator ->
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = true,
-                                        enter = ExpressiveAnimations.fadeEnter(),
-                                        exit = ExpressiveAnimations.fadeExit()
-                                    ) {
-                                        SeparatorInputChip(
-                                            separator = separator,
-                                            onDelete = { onDialogSeparatorTagsChange(dialogSeparatorTags - separator) }
-                                        )
-                                    }
-                                }
+                                AnimatedSeparatorChips(
+                                    tags = dialogSeparatorTags.toList(),
+                                    onDelete = { onDialogSeparatorTagsChange(dialogSeparatorTags - it) }
+                                )
                             }
                         }
                     }
@@ -891,4 +885,58 @@ private fun SeparatorInputChip(
             )
         }
     )
+}
+
+/** A chip that left [AnimatedSeparatorChips] and is playing its exit fade. */
+private class RetiringChip(
+    val tag: String,
+    val state: MutableTransitionState<Boolean>
+)
+
+/**
+ * Renders [tags] as chips and keeps deleted chips composed until their fade-out ends.
+ * A plain `AnimatedVisibility(visible = true)` per item can never animate removal: the item
+ * is gone from the list before its exit could start, so the chip popped out mid-reflow.
+ */
+@Composable
+private fun AnimatedSeparatorChips(
+    tags: List<String>,
+    onDelete: (String) -> Unit
+) {
+    val retiring = remember { mutableStateListOf<RetiringChip>() }
+    val previouslyShown = remember { mutableStateListOf<String>() }
+
+    LaunchedEffect(tags) {
+        val incoming = tags.toSet()
+        // Re-added while still fading out: promote it back to the live list.
+        retiring.removeAll { it.tag in incoming }
+        previouslyShown.filter { it !in incoming }.forEach { gone ->
+            retiring += RetiringChip(
+                tag = gone,
+                state = MutableTransitionState(true).apply { targetState = false }
+            )
+        }
+        previouslyShown.clear()
+        previouslyShown.addAll(tags)
+    }
+
+    tags.forEach { tag ->
+        key(tag) {
+            SeparatorInputChip(separator = tag, onDelete = { onDelete(tag) })
+        }
+    }
+    retiring.forEach { chip ->
+        key(chip.tag) {
+            AnimatedVisibility(
+                visibleState = chip.state,
+                enter = ExpressiveAnimations.fadeEnter(),
+                exit = ExpressiveAnimations.fadeExit()
+            ) {
+                SeparatorInputChip(separator = chip.tag, onDelete = { onDelete(chip.tag) })
+            }
+            if (chip.state.isIdle && !chip.state.currentState) {
+                SideEffect { retiring.remove(chip) }
+            }
+        }
+    }
 }

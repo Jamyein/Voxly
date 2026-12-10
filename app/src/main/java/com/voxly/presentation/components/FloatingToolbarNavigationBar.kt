@@ -132,15 +132,16 @@ fun FloatingToolbarNavigationBar(
     // One shared expanded width for every item: the longest label decides it, so switching
     // expands one item by exactly what the other shrinks and the bar's edges never move.
     val textMeasurer = rememberTextMeasurer()
-    val labelWidths = destinations.map { destination ->
-        with(density) {
-            textMeasurer.measure(
-                text = AnnotatedString(destination.label),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                maxLines = 1,
-            ).size.width.toDp()
+    val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+    val labelWidths = remember(destinations, labelStyle, density) {
+        destinations.map { destination ->
+            with(density) {
+                textMeasurer.measure(
+                    text = AnnotatedString(destination.label),
+                    style = labelStyle,
+                    maxLines = 1,
+                ).size.width.toDp()
+            }
         }
     }
     val expandedWidth = labelWidths.maxOf { it + (24 + 8).dp + (16 * 2).dp }

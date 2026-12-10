@@ -34,10 +34,11 @@ import com.voxly.presentation.theme.LocalReducedMotion
 @Composable
 fun AnimatedBottomBarContainer(
     modifier: Modifier = Modifier,
+    visible: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val controller = LocalBottomBarVisibilityController.current
-    val isVisible = controller.isVisible
+    val isVisible = visible && controller.isVisible
 
     // Reduced motion: the slot collapses instantly — no 120ms shrink.
     if (LocalReducedMotion.current) {

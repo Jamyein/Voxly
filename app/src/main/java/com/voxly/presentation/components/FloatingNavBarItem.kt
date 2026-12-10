@@ -152,7 +152,9 @@ fun FloatingNavBarItem(
         ) {
             Icon(
                 imageVector = if (highlighted) selectedIcon else icon,
-                contentDescription = if (alphaProgress > 0.5f) null else label,
+                // The label Text is always in the semantics tree, so the icon must not repeat
+                // it — and reading the fade progress here would recompose the item every frame.
+                contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(24.dp)
             )

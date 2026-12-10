@@ -1,11 +1,10 @@
 package com.voxly.presentation.screens.album
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +54,7 @@ import com.voxly.presentation.components.createAlbumCoverSharedElementKey
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
 import com.voxly.presentation.screens.filebrowser.getLeadingCharacter
+import com.voxly.presentation.theme.LocalReducedMotion
 import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
@@ -136,7 +137,7 @@ internal fun AlbumCollectionContent(
         ) {
             itemsIndexed(
                 items = albums,
-                key = { index, album -> albumStableKey(album) + index }
+                key = { _, album -> albumStableKey(album) }
             ) { index, album ->
                 val onClick = remember(album) { { onAlbumClick(album) } }
                 AlbumSpineItem(
@@ -194,7 +195,7 @@ internal fun AlbumCollectionContent(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AlbumSpineItem(
     album: AlbumGroup,
@@ -203,6 +204,12 @@ private fun AlbumSpineItem(
     sharedTransitionScope: SharedTransitionScope?,
     animatedVisibilityScope: AnimatedVisibilityScope?
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val nameAlpha by animateFloatAsState(
+        targetValue = if (showName) 1f else 0f,
+        animationSpec = if (reducedMotion) snap() else MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "spineNameAlpha"
+    )
     val coverFile = remember(album) { album.coverFile() }
     val coverKey = remember(album) {
         createAlbumCoverSharedElementKey(album.name, album.albumArtist)
@@ -308,49 +315,49 @@ private fun AlbumSpineItem(
                     .background(Color.Black.copy(alpha = 0.40f))
             )
 
-            // 滚动中或停下后的中心聚焦项才显示，名字直接叠在书脊封面上。
-            AnimatedVisibility(visible = showName, enter = fadeIn(), exit = fadeOut()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(SpineBarHeight)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
-                            )
-                        ),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = albumDisplayName(album.name),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            // 名字层始终参与组合：共享元素的目标必须持续存在，否则返回转场时 AnimatedVisibility
+            // 把它摘掉会让艺术家名闪断。可见性只改绘制期 alpha，滚动开始/结束不再整块增删子层级。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(SpineBarHeight)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
                         )
-                        album.albumArtist?.let { artist ->
-                            Text(
-                                text = artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.8f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = if (canShare && artistKey != null) {
-                                    with(sharedTransitionScope) {
-                                        Modifier.sharedBounds(
-                                            rememberSharedContentState(key = artistKey),
-                                            animatedVisibilityScope = animatedVisibilityScope,
-                                            boundsTransform = rememberSharedElementTextBoundsTransform(),
-                                            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
-                                        )
-                                    }
-                                } else Modifier
-                            )
-                        }
+                    )
+                    .graphicsLayer { alpha = nameAlpha },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = albumDisplayName(album.name),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    album.albumArtist?.let { artist ->
+                        Text(
+                            text = artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (canShare && artistKey != null) {
+                                with(sharedTransitionScope) {
+                                    Modifier.sharedBounds(
+                                        rememberSharedContentState(key = artistKey),
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                        boundsTransform = rememberSharedElementTextBoundsTransform(),
+                                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                                    )
+                                }
+                            } else Modifier
+                        )
                     }
                 }
             }
