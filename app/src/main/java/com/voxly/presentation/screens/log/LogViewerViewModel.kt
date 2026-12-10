@@ -9,9 +9,14 @@ import androidx.lifecycle.viewModelScope
 import com.voxly.core.util.LogManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,6 +54,18 @@ class LogViewerViewModel @Inject constructor() : ViewModel() {
 
     private val _uiState = MutableStateFlow(LogViewerUiState())
     val uiState: StateFlow<LogViewerUiState> = _uiState.asStateFlow()
+
+    /**
+     * Filtered rows for the viewer. Filtering a multi-MB log is O(content) and must not run on
+     * the composition/main thread per keystroke; debounce typing and filter off the main thread.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val filteredLogs: StateFlow<List<String>> = _uiState
+        .mapLatest { state ->
+            if (state.searchQuery.isNotEmpty()) delay(SEARCH_DEBOUNCE_MS)
+            withContext(Dispatchers.Default) { filterLines(state) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
 
@@ -190,8 +207,9 @@ class LogViewerViewModel @Inject constructor() : ViewModel() {
         return getFilteredLogs().joinToString("\n")
     }
 
-    fun getFilteredLogs(): List<String> {
-        val state = _uiState.value
+    fun getFilteredLogs(): List<String> = filterLines(_uiState.value)
+
+    private fun filterLines(state: LogViewerUiState): List<String> {
         val content = state.logContent
         val lines = content.lines()
 
@@ -229,3 +247,4 @@ class LogViewerViewModel @Inject constructor() : ViewModel() {
     }
 }
 private val LOG_LEVEL_TOKEN_REGEX = Regex("""\[(VERBOSE|DEBUG|INFO|WARN|ERROR|ASSERT)\]""")
+private const val SEARCH_DEBOUNCE_MS = 120L

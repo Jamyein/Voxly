@@ -361,17 +361,13 @@ class MetadataEditorViewModel @AssistedInject constructor(
             _m3eColors.update { null }
 
             try {
-                val audioFileResult = audioRepository.getAudioFile(filePath)
+                val audioFileResult = audioRepository.getAudioFileForEditing(filePath)
 
                 audioFileResult.fold(
                     onSuccess = { loaded ->
-                        // Editable values must be the file's own tags. MediaStore
-                        // synthesizes ALBUM from the parent folder name for untagged files,
-                        // and legacy cache rows may still carry that fabricated value.
-                        // The AudioFile shell (duration/bitrate/mediaStoreAlbumId) still
-                        // comes from the repository.
-                        val metadata = audioRepository.readTagMetadata(filePath) ?: loaded.metadata
-                        val audioFile = loaded.copy(metadata = metadata)
+                        // Already the file's own tags from a single TagLib pass — no second
+                        // parse, and no MediaStore-synthesized album to override.
+                        val metadata = loaded.metadata
                         _editedMetadata.update { metadata }
                         _originalMetadata = metadata
 
@@ -385,7 +381,7 @@ class MetadataEditorViewModel @AssistedInject constructor(
 
                         _uiState.update {
                             MetadataEditorUiState.Success(
-                                audioFile = audioFile,
+                                audioFile = loaded,
                                 editedMetadata = metadata
                             )
                         }

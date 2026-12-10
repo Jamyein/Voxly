@@ -81,7 +81,6 @@ class AudioRepositoryImpl @Inject constructor(
                 // now the primary key of `cached_audio_files` (see lesson.md #25).
                 val normalizedPath = com.voxly.core.util.PathUtils.normalizeFilePath(filePath)
                 val javaFile = java.io.File(normalizedPath)
-                val extension = normalizedPath.substringAfterLast('.').lowercase()
                 val fileLastModified = javaFile.lastModified()
 
                 // Try Room cache first — skip TagLib I/O if cache is valid
@@ -115,48 +114,13 @@ class AudioRepositoryImpl @Inject constructor(
                     return@withContext Result.success(resultFile)
                 }
 
-                // Cache miss: run independent I/O operations in parallel
-                val (completeMetadata, mediaStoreInfo) = coroutineScope {
-                    val tagLibDeferred = async {
-                        metadataProcessor.readAllMetadata(
-                            normalizedPath,
-                            includeAlbumArt = includeAlbumArt,
-                            bypassCache = true
-                        )
-                    }
-                    val mediaStoreDeferred = async {
-                        queryMediaStoreAudioInfo(normalizedPath)
-                    }
+                // Cache miss: one TagLib pass + a MediaStore query, in parallel.
+                val (audioFile, mediaStoreFallbackMetadata) = coroutineScope {
+                    val tagLibDeferred = async { buildFreshAudioFile(normalizedPath, includeAlbumArt) }
+                    val mediaStoreDeferred = async { readMediaStoreBasicMetadata(normalizedPath) }
                     Pair(tagLibDeferred.await(), mediaStoreDeferred.await())
                 }
 
-                var finalDuration = mediaStoreInfo.duration
-                var finalBitrate = mediaStoreInfo.bitrate
-                var finalSampleRate = 0
-                var finalChannels = 0
-
-                completeMetadata?.audioInfo?.let { audioInfo ->
-                    if (finalDuration == 0L) finalDuration = audioInfo.durationMs
-                    if (finalBitrate == 0) finalBitrate = audioInfo.bitrate / Constants.BPS_TO_KBPS
-                    finalSampleRate = audioInfo.sampleRate
-                    finalChannels = audioInfo.channels
-                }
-
-                val audioFile = AudioFile(
-                    path = normalizedPath,
-                    name = javaFile.name,
-                    size = javaFile.length(),
-                    duration = finalDuration,
-                    format = AudioFormat.fromExtension(extension),
-                    bitrate = finalBitrate,
-                    sampleRate = finalSampleRate,
-                    channels = finalChannels,
-                    metadata = completeMetadata?.metadata ?: AudioMetadata(),
-                    mediaStoreAlbumId = mediaStoreInfo.mediaStoreAlbumId,
-                    mediaStoreArtistId = mediaStoreInfo.mediaStoreArtistId
-                )
-
-                val mediaStoreFallbackMetadata = readMediaStoreBasicMetadata(normalizedPath)
                 val mergedMetadata = mergeWithFallback(audioFile.metadata, mediaStoreFallbackMetadata)
                 val resultFile = audioFile.copy(metadata = mergedMetadata ?: AudioMetadata())
 
@@ -164,6 +128,69 @@ class AudioRepositoryImpl @Inject constructor(
                 libraryCache.syncFileToCache(resultFile)
 
                 Result.success(resultFile)
+            } catch (e: SecurityException) {
+                Result.failure(Exception("File not accessible due to storage permission/scope: $filePath", e))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    /**
+     * One TagLib pass over [normalizedPath], with the shell numbers MediaStore knows
+     * (duration/bitrate) and its album/artist ids. Tag fields are whatever the file says —
+     * callers that want MediaStore fallback merge it themselves.
+     */
+    private suspend fun buildFreshAudioFile(
+        normalizedPath: String,
+        includeAlbumArt: Boolean
+    ): AudioFile = coroutineScope {
+        val javaFile = java.io.File(normalizedPath)
+        val extension = normalizedPath.substringAfterLast('.').lowercase()
+
+        val tagLibDeferred = async {
+            metadataProcessor.readAllMetadata(
+                normalizedPath,
+                includeAlbumArt = includeAlbumArt,
+                bypassCache = true
+            )
+        }
+        val mediaStoreDeferred = async { queryMediaStoreAudioInfo(normalizedPath) }
+        val completeMetadata = tagLibDeferred.await()
+        val mediaStoreInfo = mediaStoreDeferred.await()
+
+        var finalDuration = mediaStoreInfo.duration
+        var finalBitrate = mediaStoreInfo.bitrate
+        var finalSampleRate = 0
+        var finalChannels = 0
+
+        completeMetadata?.audioInfo?.let { audioInfo ->
+            if (finalDuration == 0L) finalDuration = audioInfo.durationMs
+            if (finalBitrate == 0) finalBitrate = audioInfo.bitrate / Constants.BPS_TO_KBPS
+            finalSampleRate = audioInfo.sampleRate
+            finalChannels = audioInfo.channels
+        }
+
+        AudioFile(
+            path = normalizedPath,
+            name = javaFile.name,
+            size = javaFile.length(),
+            duration = finalDuration,
+            format = AudioFormat.fromExtension(extension),
+            bitrate = finalBitrate,
+            sampleRate = finalSampleRate,
+            channels = finalChannels,
+            metadata = completeMetadata?.metadata ?: AudioMetadata(),
+            mediaStoreAlbumId = mediaStoreInfo.mediaStoreAlbumId,
+            mediaStoreArtistId = mediaStoreInfo.mediaStoreArtistId
+        )
+    }
+
+    override suspend fun getAudioFileForEditing(filePath: String): Result<AudioFile> =
+        withContext(Dispatchers.IO) {
+            try {
+                val normalizedPath = com.voxly.core.util.PathUtils.normalizeFilePath(filePath)
+                // Read-only: don't overwrite the cached row with tag-only values.
+                Result.success(buildFreshAudioFile(normalizedPath, includeAlbumArt = false))
             } catch (e: SecurityException) {
                 Result.failure(Exception("File not accessible due to storage permission/scope: $filePath", e))
             } catch (e: Exception) {

@@ -41,6 +41,15 @@ interface AudioRepository {
     suspend fun getAudioFile(filePath: String, includeAlbumArt: Boolean = false): Result<AudioFile>
 
     /**
+     * Gets a single audio file for editing: one fresh TagLib pass whose tag values are the
+     * file's own (no MediaStore/cache album fallback, which can invent an album name from the
+     * parent folder). The non-tag shell (duration/bitrate/sampleRate/channels/mediaStore ids)
+     * still comes from MediaStore. Opening the editor used to parse the file twice — once here
+     * and once via [readTagMetadata]; this returns both halves from a single parse.
+     */
+    suspend fun getAudioFileForEditing(filePath: String): Result<AudioFile>
+
+    /**
      * Gets a single audio file with detailed metadata (including album art).
      */
     suspend fun getAudioFileDetail(filePath: String): Result<AudioFile>

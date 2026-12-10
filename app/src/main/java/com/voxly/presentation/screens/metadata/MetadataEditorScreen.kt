@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -1027,18 +1028,25 @@ private fun MetadataEditorLaunchers(
     onTakePhotoResult: (ByteArray) -> Unit,
 ): LauncherState {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val galleryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        val bytes = uri?.let { readBytesFromUri(context, it) }
-        bytes?.let { onImageResult(it) }
+        uri ?: return@rememberLauncherForActivityResult
+        // Reading/decoding the picked image on the main thread froze the editor frame.
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) { readBytesFromUri(context, uri) }
+            bytes?.let(onImageResult)
+        }
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap: Bitmap? ->
-        bitmap?.let { image ->
-            bitmapToJpegBytes(image)?.let { onTakePhotoResult(it) }
+        bitmap ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) { bitmapToJpegBytes(bitmap) }
+            bytes?.let(onTakePhotoResult)
         }
     }
 

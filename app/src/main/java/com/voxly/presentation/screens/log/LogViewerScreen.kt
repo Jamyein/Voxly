@@ -555,6 +555,7 @@ private fun LogContent(
     listState: androidx.compose.foundation.lazy.LazyListState
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val filteredLogs by viewModel.filteredLogs.collectAsStateWithLifecycle()
 
     Column(modifier = Modifier.fillMaxSize()) {
         SearchBar(
@@ -572,8 +573,9 @@ private fun LogContent(
                 LoadingIndicator()
             }
         } else {
-            val filteredLogs = viewModel.getFilteredLogs()
-            val totalLines = uiState.logContent.lines().size
+            val totalLines = remember(uiState.logContent) {
+                uiState.logContent.lineSequence().count()
+            }
             val isFiltering = uiState.searchQuery.isNotBlank() || uiState.selectedFilter != LogFilter.ALL
 
             if (isFiltering) {
@@ -592,7 +594,7 @@ private fun LogContent(
                 contentPadding = libraryContentPadding(start = 0.dp, end = 0.dp, top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                itemsIndexed(filteredLogs, key = { idx, line -> idx to line }) { _, line ->
+                itemsIndexed(filteredLogs, key = { idx, _ -> idx }) { _, line ->
                     LogLine(line = line, query = uiState.searchQuery)
                 }
             }

@@ -376,11 +376,13 @@ object CrashReporter {
     fun shouldLaunchCrashPage(context: Context): Boolean {
         val p = prefs(context)
         val attempts = p.getInt(KEY_CRASH_PAGE_ATTEMPTS, 0)
+        // apply(), not commit(): this runs on the startup main thread, and the counter is only
+        // read on the next launch, so it does not need a synchronous fsync here.
         if (attempts >= MAX_CRASH_PAGE_ATTEMPTS) {
-            p.edit().putInt(KEY_CRASH_PAGE_ATTEMPTS, 0).commit()
+            p.edit().putInt(KEY_CRASH_PAGE_ATTEMPTS, 0).apply()
             return false
         }
-        p.edit().putInt(KEY_CRASH_PAGE_ATTEMPTS, attempts + 1).commit()
+        p.edit().putInt(KEY_CRASH_PAGE_ATTEMPTS, attempts + 1).apply()
         return true
     }
 
