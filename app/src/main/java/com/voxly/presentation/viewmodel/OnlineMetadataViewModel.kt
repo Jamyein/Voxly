@@ -17,22 +17,24 @@ import com.voxly.domain.repository.OnlineReleaseDetails
 import com.voxly.domain.util.OnlineSearchSorter
 import com.voxly.presentation.navigation.OnlineMetadata
 import com.voxly.presentation.viewmodel.SearchSeedHolder
-import com.voxly.presentation.ui.getCoverArtBytes
 import com.voxly.presentation.ui.loadImageBytesFromUrl
-import com.voxly.core.util.Constants
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -53,6 +55,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import timber.log.Timber
 import java.io.File
+import javax.inject.Named
 
 @HiltViewModel(assistedFactory = OnlineMetadataViewModel.Factory::class)
 class OnlineMetadataViewModel @AssistedInject constructor(
@@ -62,7 +65,8 @@ class OnlineMetadataViewModel @AssistedInject constructor(
     private val lyricsRepository: LyricsRepository,
     private val settingsDataStore: SettingsDataStore,
     private val searchSeedHolder: SearchSeedHolder,
-    private val pendingMetadataHolder: PendingMetadataHolder
+    private val pendingMetadataHolder: PendingMetadataHolder,
+    @Named("ApplicationScope") private val appScope: CoroutineScope
 ) : ViewModel() {
 
     private val filePath: String = navKey.filePath
@@ -82,6 +86,7 @@ class OnlineMetadataViewModel @AssistedInject constructor(
 
     // selectRelease 获取详情/封面的独立加载状态（区别于搜索结果加载）
     private val _isSelectingRelease = MutableStateFlow(false)
+    val isSelectingRelease: StateFlow<Boolean> = _isSelectingRelease.asStateFlow()
 
     val isLoading: StateFlow<Boolean> = combine(
         _searchState,
@@ -108,24 +113,28 @@ class OnlineMetadataViewModel @AssistedInject constructor(
     private var activeLyricsJob: Job? = null
     private var activeSelectReleaseJob: Job? = null
     private var activeSearchId: Long = 0L
+    @Volatile
+    private var selectionToken: Long = 0L
     
     // 从设置中获取的元数据源优先级
     private var metadataSourcePriority: List<String> = emptyList()
+    private val sourcePriorityReady = CompletableDeferred<Unit>()
 
-    // 批量缓冲：立即显示前 N 条，其余按 200ms/10 条批量合并+排序一次（对齐封面搜索策略）
+    // 批量缓冲：按 200ms/10 条批量合并+排序（首条也走排序，避免"谁先到谁在前"的顺序抖动）
     private companion object {
-        private const val IMMEDIATE_DISPLAY_COUNT = 5
         private const val BATCH_UPDATE_INTERVAL_MS = 200L
         private const val BATCH_FLUSH_COUNT = 10
+
+        /** Details request budget; past this the row's basic info is applied instead. */
+        private const val RELEASE_DETAILS_TIMEOUT_MS = 2_000L
+
+        /** Per-attempt budget for the background 3000x3000 cover download. */
+        private const val COVER_DOWNLOAD_TIMEOUT_MS = 10_000L
     }
     
-    // 预下载的封面图
+    // 预下载的封面图（在应用元数据之前到达时可一并带上）
     private val _downloadedAlbumArt = MutableStateFlow<ByteArray?>(null)
     val downloadedAlbumArt: StateFlow<ByteArray?> = _downloadedAlbumArt.asStateFlow()
-
-    // 标记封面下载是否超时（超时后允许应用没有封面的元数据）
-    private val _isCoverArtTimeout = MutableStateFlow(false)
-    val isCoverArtTimeout: StateFlow<Boolean> = _isCoverArtTimeout.asStateFlow()
 
     // 标记是否已为当前选择应用过元数据（防止 LaunchedEffect 多次触发）
     private val _hasAppliedForCurrentSelection = MutableStateFlow(false)
@@ -133,7 +142,7 @@ class OnlineMetadataViewModel @AssistedInject constructor(
     init {
         viewModelScope.launch {
             // 监听元数据源优先级设置变化，实时更新
-            // 初始值由下方 first() + prepareAutoSearch 提供；drop(1) 只收后续变更，
+            // 初始值由下方 first() 提供；drop(1) 只收后续变更，
             // 避免 debounce 窗口内旧值覆盖新值导致的排序回退
             settingsDataStore.sourceConfigurations
                 .drop(1)
@@ -144,54 +153,53 @@ class OnlineMetadataViewModel @AssistedInject constructor(
         viewModelScope.launch {
             // 初始化时获取元数据源优先级设置
             metadataSourcePriority = settingsDataStore.sourceConfigurations.first().metadata.priority()
-            // 获取后再执行自动搜索，确保优先级设置已加载
-            prepareAutoSearch()
+            sourcePriorityReady.complete(Unit)
         }
     }
 
-    private fun prepareAutoSearch() {
+    /**
+     * 用最新的编辑值发起一次新搜索。
+     * 页面每次进入和刷新按钮都调用它：ViewModel 可能是上次的旧实例，
+     * 不能依赖 init 时快照的查询，否则编辑页补完标签后必须退出重进才会重新搜索。
+     */
+    fun searchWithLatestMetadata() {
+        // 同步清掉上次的选择（含“已应用”标记），避免页面重组时 auto-apply 的
+        // LaunchedEffect 抢在新搜索前面把旧结果回填回编辑页。
+        clearSelection()
         viewModelScope.launch {
+            // 首屏触发可能早于设置加载，排序依赖数据源优先级，先等它就绪
+            sourcePriorityReady.await()
             // 优先从 SearchSeedHolder 获取实时编辑值（未保存的修改）
             val seed = searchSeedHolder.peekSeed(filePath)
+            val metadata = if (seed == null) audioRepository.readMetadata(filePath).getOrNull() else null
 
-            val rawTitle: String?
-            val rawArtist: String?
-            val rawAlbum: String?
+            val rawTitle = seed?.title ?: metadata?.title
+            val rawArtist = seed?.artist ?: metadata?.artist
+            val rawAlbum = seed?.album ?: metadata?.album
 
-            if (seed != null) {
-                // 使用编辑中的实时值
-                rawTitle = seed.title.takeIf { it.isNotBlank() }
-                rawArtist = seed.artist
-                rawAlbum = seed.album
-            } else {
-                // 兜底：从文件读取
-                val metadata = audioRepository.readMetadata(filePath).getOrNull()
-                val fileName = File(filePath).nameWithoutExtension
-                val parsed = parseFromFileName(fileName)
-                rawTitle = metadata?.title?.takeIf { it.isNotBlank() }
-                    ?: parsed.title
-                    ?: fileName.takeIf { it.isNotBlank() }
-                rawArtist = metadata?.artist?.takeIf { it.isNotBlank() } ?: parsed.artist
-                rawAlbum = metadata?.album?.takeIf { it.isNotBlank() } ?: parsed.album
-            }
-
-            val title = sanitizeSearchSeed(rawTitle) ?: rawTitle
+            // 只有标题是必需的；标题缺失时直接用原始文件名搜索（不清洗、不拆分）
+            val title = rawTitle?.takeIf { it.isNotBlank() }?.let { sanitizeSearchSeed(it) ?: it }
+                ?: File(filePath).nameWithoutExtension
             val artist = sanitizeSearchSeed(rawArtist) ?: rawArtist
             val album = sanitizeSearchSeed(rawAlbum) ?: rawAlbum
 
             _searchQuery.update {
                 OnlineSearchQuery(
-                    title = title.orEmpty(),
+                    title = title,
                     artist = artist,
                     album = album,
                     fromTags = seed != null || (!rawTitle.isNullOrBlank() && !rawArtist.isNullOrBlank() && !rawAlbum.isNullOrBlank())
                 )
             }
+            if (title.isBlank()) {
+                _searchState.update { SearchProgressState(missingTitle = true) }
+                return@launch
+            }
             autoSearch()
         }
     }
 
-    fun autoSearch() {
+    private fun autoSearch() {
         val query = _searchQuery.value
         searchInternal(query, autoSearchFlow(query))
     }
@@ -215,6 +223,9 @@ class OnlineMetadataViewModel @AssistedInject constructor(
         Timber.tag("Voxly").i("OnlineMetadata search started: title=${query.title}, artist=${query.artist}, album=${query.album}")
         activeSearchJob?.cancel()
         activeLyricsJob?.cancel()
+        // 新搜索不沿用上一次的选择：否则复用的旧 ViewModel 会带着已选结果，
+        // 进入页面时立刻触发自动回填（或沿用旧的"已应用"标记）。
+        clearSelection()
         val searchId = nextSearchId()
 
         activeSearchJob = viewModelScope.launch {
@@ -222,18 +233,16 @@ class OnlineMetadataViewModel @AssistedInject constructor(
                 _syncedLyricsByReleaseId.update { emptyMap() }
                 _searchState.update { SearchProgressState(isSearching = true) }
 
-                // 批量缓冲：前 N 条立即显示（不排序），其余按 200ms/10 条批量合并+排序一次。
-                // 排序在 Dispatchers.Default 执行，避免 Levenshtein 计算阻塞主线程（lesson #37）。
+                // Uniform batching: even the first rows go through the sorter, so the
+                // visible order never depends on which source answered first. Sorting
+                // runs on Dispatchers.Default (Levenshtein cost — lesson #37).
                 val pending = mutableListOf<OnlineRelease>()
-                var receivedCount = 0
                 var lastBatchAt = System.currentTimeMillis()
 
                 suspend fun flushBatch() {
-                    if (pending.isEmpty()) return
+                    if (pending.isEmpty() || isSearchOutdated(searchId)) return
                     val batch = pending.toList()
                     pending.clear()
-                    // 合并+排序整体在 Default 线程执行；collect 在单协程内顺序执行，
-                    // withContext 期间不会插入新的 state 写入，快照安全。
                     val sorted = withContext(Dispatchers.Default) {
                         val merged = mergeReleases(_searchState.value.results, batch)
                         OnlineSearchSorter.sortReleases(
@@ -244,64 +253,42 @@ class OnlineMetadataViewModel @AssistedInject constructor(
                             sourcePriority = metadataSourcePriority
                         )
                     }
+                    if (isSearchOutdated(searchId)) return
                     _searchState.update { state ->
                         state.copy(results = sorted, hasAnyResults = sorted.isNotEmpty())
                     }
                     lastBatchAt = System.currentTimeMillis()
                 }
 
+                suspend fun enqueue(release: OnlineRelease, source: OnlineSource) {
+                    pending.add(release)
+                    _searchState.update { state ->
+                        state.copy(startedSources = state.startedSources + source)
+                    }
+                    val now = System.currentTimeMillis()
+                    if (pending.size == 1 ||
+                        pending.size >= BATCH_FLUSH_COUNT ||
+                        now - lastBatchAt >= BATCH_UPDATE_INTERVAL_MS
+                    ) {
+                        flushBatch()
+                    }
+                }
+
                 searcher.collect { result ->
+                    // A cancelled search must never keep writing into the new search's state.
+                    if (isSearchOutdated(searchId)) return@collect
                     when (result) {
                         is OnlineSourceResult.ReleaseResult -> {
                             val normalized = result.release.copy(
                                 albumTitle = result.release.albumTitle ?: result.release.title,
                                 source = if (result.release.source == OnlineSource.UNKNOWN) result.source else result.release.source
                             )
-                            receivedCount++
-                            if (receivedCount <= IMMEDIATE_DISPLAY_COUNT) {
-                                // 立即显示（不排序），保证首帧结果立刻出现
-                                _searchState.update { state ->
-                                    val merged = mergeRelease(state.results, normalized)
-                                    state.copy(
-                                        results = merged,
-                                        hasAnyResults = merged.isNotEmpty(),
-                                        startedSources = state.startedSources + result.source
-                                    )
-                                }
-                            } else {
-                                pending.add(normalized)
-                                _searchState.update { state ->
-                                    state.copy(startedSources = state.startedSources + result.source)
-                                }
-                                val now = System.currentTimeMillis()
-                                if (pending.size >= BATCH_FLUSH_COUNT || now - lastBatchAt >= BATCH_UPDATE_INTERVAL_MS) {
-                                    flushBatch()
-                                }
-                            }
+                            enqueue(normalized, result.source)
                         }
 
                         is OnlineSourceResult.RecordingResult -> {
                             val release = result.recording.toOnlineRelease() ?: return@collect
-                            receivedCount++
-                            if (receivedCount <= IMMEDIATE_DISPLAY_COUNT) {
-                                _searchState.update { state ->
-                                    val merged = mergeRelease(state.results, release)
-                                    state.copy(
-                                        results = merged,
-                                        hasAnyResults = merged.isNotEmpty(),
-                                        startedSources = state.startedSources + result.source
-                                    )
-                                }
-                            } else {
-                                pending.add(release)
-                                _searchState.update { state ->
-                                    state.copy(startedSources = state.startedSources + result.source)
-                                }
-                                val now = System.currentTimeMillis()
-                                if (pending.size >= BATCH_FLUSH_COUNT || now - lastBatchAt >= BATCH_UPDATE_INTERVAL_MS) {
-                                    flushBatch()
-                                }
-                            }
+                            enqueue(release, result.source)
                         }
 
                         is OnlineSourceResult.SourceCompleted -> {
@@ -326,12 +313,9 @@ class OnlineMetadataViewModel @AssistedInject constructor(
                     }
                 }
 
-                // 最后的剩余缓冲
                 flushBatch()
 
-                // 检查搜索是否已过时（用户触发了新搜索）
                 if (isSearchOutdated(searchId)) {
-                    // 标记搜索已完成，避免 UI 卡在搜索状态
                     _searchState.update { it.copy(isSearching = false, isLyricsSearching = false) }
                     return@launch
                 }
@@ -340,12 +324,14 @@ class OnlineMetadataViewModel @AssistedInject constructor(
                 enrichReleasesWithSyncedLyricsIncremental(query, searchId)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                _searchState.update { state ->
-                    state.copy(
-                        isSearching = false,
-                        isLyricsSearching = false,
-                        errorSources = state.errorSources + (OnlineSource.UNKNOWN to (e.message ?: "Search failed"))
-                    )
+                if (!isSearchOutdated(searchId)) {
+                    _searchState.update { state ->
+                        state.copy(
+                            isSearching = false,
+                            isLyricsSearching = false,
+                            errorSources = state.errorSources + (OnlineSource.UNKNOWN to (e.message ?: "Search failed"))
+                        )
+                    }
                 }
             }
         }
@@ -375,8 +361,16 @@ class OnlineMetadataViewModel @AssistedInject constructor(
         )
     }
 
+    /**
+     * Identity of a search row. The source is part of the key: different providers
+     * can return the same numeric id, and merging by id alone let one source's row
+     * swallow the other's.
+     */
+    private fun releaseKey(release: OnlineRelease): String = "${release.source.name}:${release.id}"
+
     private fun mergeRelease(results: List<OnlineRelease>, incoming: OnlineRelease): List<OnlineRelease> {
-        val existingIndex = results.indexOfFirst { it.id == incoming.id }
+        val incomingKey = releaseKey(incoming)
+        val existingIndex = results.indexOfFirst { releaseKey(it) == incomingKey }
         if (existingIndex < 0) return results + incoming
 
         val merged = mergeRelease(results[existingIndex], incoming)
@@ -384,7 +378,7 @@ class OnlineMetadataViewModel @AssistedInject constructor(
     }
 
     /**
-     * 批量合并：用 id→index 索引一次性归并多条结果，避免逐条 O(n) 线性查找。
+     * 批量合并：用 key→index 索引一次性归并多条结果，避免逐条 O(n) 线性查找。
      * 保持现有顺序（已排序列表在前，新结果追加在尾部），稳定性与逐条 mergeRelease 一致。
      */
     private fun mergeReleases(results: List<OnlineRelease>, incoming: List<OnlineRelease>): List<OnlineRelease> {
@@ -393,16 +387,17 @@ class OnlineMetadataViewModel @AssistedInject constructor(
 
         val indexById = HashMap<String, Int>(results.size * 2)
         results.forEachIndexed { index, release ->
-            indexById.putIfAbsent(release.id, index)
+            indexById.putIfAbsent(releaseKey(release), index)
         }
 
         val merged = results.toMutableList()
         incoming.forEach { incomingRelease ->
-            val existingIndex = indexById[incomingRelease.id]
+            val key = releaseKey(incomingRelease)
+            val existingIndex = indexById[key]
             if (existingIndex != null) {
                 merged[existingIndex] = mergeRelease(merged[existingIndex], incomingRelease)
             } else {
-                indexById[incomingRelease.id] = merged.size
+                indexById[key] = merged.size
                 merged.add(incomingRelease)
             }
         }
@@ -456,21 +451,13 @@ class OnlineMetadataViewModel @AssistedInject constructor(
                         }
                     }
 
-                    // Single state update for UI — 排序在 Default 线程执行（lesson #37）
-                    val sorted = withContext(Dispatchers.Default) {
-                        val updatedResults = _searchState.value.results.map { release ->
-                            release.copy(hasSyncedLyrics = updatedLyricsMap.containsKey(release.id))
-                        }
-                        OnlineSearchSorter.sortReleases(
-                            releases = updatedResults,
-                            title = query.title,
-                            artist = query.artist,
-                            album = query.album,
-                            sourcePriority = metadataSourcePriority
-                        ) to updatedResults.isNotEmpty()
+                    // Lyrics only toggle a flag; the list order stays exactly as the
+                    // user already saw it (no second re-sort → no visible reshuffle).
+                    val updatedResults = _searchState.value.results.map { release ->
+                        release.copy(hasSyncedLyrics = updatedLyricsMap.containsKey(release.id))
                     }
                     _searchState.update { state ->
-                        state.copy(results = sorted.first, hasAnyResults = sorted.second)
+                        state.copy(results = updatedResults, hasAnyResults = updatedResults.isNotEmpty())
                     }
                 }
             } finally {
@@ -534,12 +521,11 @@ class OnlineMetadataViewModel @AssistedInject constructor(
     }
 
     private fun OnlineRecording.toOnlineRelease(): OnlineRelease? {
-        // Use releaseId if available, otherwise use recording id as fallback
-        val effectiveReleaseId = releaseId ?: id.takeIf { it.isNotBlank() }
-        if (effectiveReleaseId.isNullOrBlank()) {
-            // If no releaseId and no recording id, we can't create a meaningful OnlineRelease
-            // Return a minimal release for display purposes
-            return OnlineRelease(
+        // The row id is the track id; the album id travels separately in releaseId so
+        // tracks of one album are independent rows and detail lookups still work.
+        val rowId = id.takeIf { it.isNotBlank() }
+            ?: releaseId?.takeIf { it.isNotBlank() }
+            ?: return OnlineRelease(
                 id = "unknown-${System.nanoTime()}",
                 title = title,
                 artist = artist,
@@ -556,11 +542,13 @@ class OnlineMetadataViewModel @AssistedInject constructor(
                 recordLabel = recordLabel,
                 comment = comment,
                 genre = genre,
-                lyrics = lyrics
+                lyrics = lyrics,
+                albumArtist = albumArtist,
+                releaseId = null
             )
-        }
+
         return OnlineRelease(
-            id = effectiveReleaseId,
+            id = rowId,
             title = title,
             artist = artist,
             year = this.year,
@@ -576,7 +564,9 @@ class OnlineMetadataViewModel @AssistedInject constructor(
             recordLabel = recordLabel,
             comment = comment,
             genre = genre,
-            lyrics = lyrics
+            lyrics = lyrics,
+            albumArtist = albumArtist,
+            releaseId = releaseId
         )
     }
 
@@ -589,6 +579,7 @@ class OnlineMetadataViewModel @AssistedInject constructor(
 
     fun selectRelease(release: OnlineRelease) {
         Timber.d("selectRelease called: id=${release.id}, title=${release.title}, source=${release.source}")
+        val token = ++selectionToken
 
         // 重置应用状态，允许新的选择触发自动回填
         _hasAppliedForCurrentSelection.update { false }
@@ -599,102 +590,68 @@ class OnlineMetadataViewModel @AssistedInject constructor(
         _selectedReleaseCandidate.update { release }
         _selectedRelease.update { null }
         selectedSyncedLyrics = _syncedLyricsByReleaseId.value[release.id]
-        // 清除之前的封面图和超时标志
         _downloadedAlbumArt.update { null }
-        _isCoverArtTimeout.update { false }
+        _isSelectingRelease.update { true }
 
-        Timber.d("selectRelease: candidate set, launching coroutines for details, cover and lyrics")
+        // The 3000x3000 cover keeps its original resolution but downloads in the
+        // BACKGROUND on the application scope: a slow image must not block returning
+        // to the editor, and the download survives this screen being popped. If it
+        // arrives after the metadata was applied, it is handed to the editor through
+        // the pending-cover channel.
+        val coverUrl = release.coverArtUrl
+        if (!coverUrl.isNullOrBlank()) {
+            appScope.launch {
+                val bytes = downloadCoverWithRetry(coverUrl)
+                if (bytes == null || selectionToken != token) return@launch
+                if (_hasAppliedForCurrentSelection.value) {
+                    pendingMetadataHolder.putLateCover(filePath, bytes)
+                } else {
+                    _downloadedAlbumArt.update { bytes }
+                }
+            }
+        }
 
-        // 并行启动三个协程：封面图、详情、歌词
-        // 用单个外层 launch + supervisorScope 包装,保留"任一失败不影响其他"语义,
-        // 同时让所有子任务成为 viewModelScope 的合法后代(viewModel 销毁时正确取消)。
-        // 外层 launch 的 Job 存进 activeSelectReleaseJob 以便下次 selectRelease 调用时取消整组。
         activeSelectReleaseJob = viewModelScope.launch {
             supervisorScope {
-                // Track if cover has been downloaded to avoid duplicate downloads
-                var coverDownloaded = false
-
-                // 协程1：获取搜索结果中的封面图（优先缓存，带超时回退到下载）
                 launch {
-                    if (!release.coverArtUrl.isNullOrBlank()) {
-                        try {
-                            // 优先从缓存获取，如果没有则下载，最多等待5秒
-                            val cover = kotlinx.coroutines.withTimeoutOrNull(Constants.COVER_ART_TIMEOUT_MS) {
-                                getCoverArtBytes(release.coverArtUrl)
-                            }
-                            if (cover != null) {
-                                _downloadedAlbumArt.update { cover }
-                                coverDownloaded = true
-                                Timber.d("selectRelease: cover art loaded from cache, size=${cover.size}")
-                            } else {
-                                // 超时或下载失败
-                                _isCoverArtTimeout.update { true }
-                                Timber.w("selectRelease: cover art load timeout or failed for ${release.coverArtUrl}")
-                            }
-                        } catch (e: Exception) {
-                            _isCoverArtTimeout.update { true }
-                            Timber.e(e, "selectRelease: cover art load error")
-                        }
-                    }
-                }
-
-                launch {
-                    _isSelectingRelease.update { true }
                     try {
-                        setRepositoryPreferredSource(release.source)
-                        Timber.d("selectRelease: calling getReleaseDetails for ${release.id}")
-                        val result = onlineMetadataRepository.getReleaseDetails(release.id)
-                        result.fold(
+                        val detailsId = release.releaseId ?: release.id
+                        val aggregated = onlineMetadataRepository as? AggregatedOnlineMetadataRepository
+                        val result = withTimeoutOrNull(RELEASE_DETAILS_TIMEOUT_MS) {
+                            aggregated?.getReleaseDetailsForSource(release.source, detailsId)
+                                ?: onlineMetadataRepository.getReleaseDetails(detailsId)
+                        }
+                        result?.fold(
                             onSuccess = { details ->
-                                Timber.d("selectRelease: got details, title=${details.title}, tracks=${details.tracks.size}")
-                                _selectedRelease.update { details }
-                                // 获取封面图（如果尚未下载）
-                                val coverUrl = details.coverArtUrl ?: release.coverArtUrl
-                                if (!coverUrl.isNullOrBlank() && !coverDownloaded) {
-                                    try {
-                                        val cover = kotlinx.coroutines.withTimeoutOrNull(Constants.COVER_ART_TIMEOUT_MS) {
-                                            getCoverArtBytes(coverUrl)
-                                        }
-                                        if (cover != null) {
-                                            _downloadedAlbumArt.update { cover }
-                                            coverDownloaded = true
-                                            Timber.d("selectRelease: cover art loaded, size=${_downloadedAlbumArt.value?.size}")
-                                        }
-                                    } catch (e: Exception) {
-                                        Timber.e(e, "selectRelease: cover art load from details failed")
-                                    }
-                                }
+                                if (selectionToken == token) _selectedRelease.update { details }
                             },
                             onFailure = { error ->
-                                Timber.e(error, "Failed to get release details for ${release.id} from ${release.source}")
-                                _errorMessage.emit("无法获取专辑详情，将应用基本信息 (来源: ${release.source})")
-                                _selectedRelease.update { null }
-                                // 即使获取详情失败，也尝试获取候选的封面图（如果尚未下载）
-                                if (!release.coverArtUrl.isNullOrBlank() && !coverDownloaded) {
-                                    try {
-                                        val cover = kotlinx.coroutines.withTimeoutOrNull(Constants.COVER_ART_TIMEOUT_MS) {
-                                            getCoverArtBytes(release.coverArtUrl)
-                                        }
-                                        _downloadedAlbumArt.update { cover }
-                                        coverDownloaded = true
-                                    } catch (e: Exception) {
-                                        Timber.e(e, "selectRelease: fallback cover art load failed")
-                                    }
+                                Timber.w(error, "Failed to get release details for ${release.id} from ${release.source}")
+                                if (selectionToken == token) {
+                                    _errorMessage.emit("无法获取专辑详情，将应用基本信息 (来源: ${release.source})")
+                                    _selectedRelease.update { null }
                                 }
                             }
-                        )
+                        ) ?: run {
+                            Timber.w("selectRelease: details timed out for ${release.id}")
+                            if (selectionToken == token) {
+                                _errorMessage.emit("获取专辑详情超时，将应用基本信息 (来源: ${release.source})")
+                                _selectedRelease.update { null }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Timber.e(e, "Exception while getting release details for ${release.id}")
-                        _errorMessage.emit("获取专辑详情失败，将应用基本信息 (来源: ${release.source})")
-                        _selectedRelease.update { null }
+                        if (selectionToken == token) {
+                            _errorMessage.emit("获取专辑详情失败，将应用基本信息 (来源: ${release.source})")
+                            _selectedRelease.update { null }
+                        }
                     } finally {
-                        setRepositoryPreferredSource(OnlineSource.UNKNOWN)
-                        _isSelectingRelease.update { false }
-                        Timber.d("selectRelease: coroutine finished, isLoading=false")
+                        if (selectionToken == token) _isSelectingRelease.update { false }
                     }
                 }
 
-                // 协程3：预加载歌词
                 launch {
                     try {
                         val lyrics = fetchSyncedLyrics(release)
@@ -704,7 +661,6 @@ class OnlineMetadataViewModel @AssistedInject constructor(
                                     put(release.id, lyrics)
                                 }
                             }
-                            // 如果是当前选中的候选，也更新 selectedSyncedLyrics
                             if (_selectedReleaseCandidate.value?.id == release.id) {
                                 selectedSyncedLyrics = lyrics
                             }
@@ -718,15 +674,20 @@ class OnlineMetadataViewModel @AssistedInject constructor(
         }
     }
 
-    private fun setRepositoryPreferredSource(source: OnlineSource) {
-        val repo = onlineMetadataRepository as? AggregatedOnlineMetadataRepository ?: return
-        repo.preferredSource = when (source) {
-            OnlineSource.MUSICBRAINZ -> AggregatedOnlineMetadataRepository.DataSource.MUSICBRAINZ
-            OnlineSource.ITUNES -> AggregatedOnlineMetadataRepository.DataSource.ITUNES
-            OnlineSource.NETEASE -> AggregatedOnlineMetadataRepository.DataSource.NETEASE
-            OnlineSource.QQ_MUSIC -> AggregatedOnlineMetadataRepository.DataSource.QQ_MUSIC
-            else -> AggregatedOnlineMetadataRepository.DataSource.BOTH
+    /**
+     * Downloads the 3000x3000 artwork with one retry. The underlying OkHttp call is
+     * cancellable, so a slow connection stops at the timeout instead of blocking for
+     * the socket's full read timeout.
+     */
+    private suspend fun downloadCoverWithRetry(url: String): ByteArray? {
+        repeat(2) { attempt ->
+            val bytes = withTimeoutOrNull(COVER_DOWNLOAD_TIMEOUT_MS) {
+                loadImageBytesFromUrl(url)
+            }
+            if (bytes != null) return bytes
+            if (attempt == 0) delay(800L)
         }
+        return null
     }
 
     /**
@@ -752,20 +713,38 @@ class OnlineMetadataViewModel @AssistedInject constructor(
         val asyncLyrics = getSyncedLyricsForSelected()
         val albumArt = _downloadedAlbumArt.value
 
+        // Prefer the row the user tapped (that exact track) over the album's first
+        // track; the old code always applied track #1's title/number.
+        val selectedTrack = details?.tracks?.let { tracks ->
+            candidate?.trackNumber?.let { number -> tracks.firstOrNull { it.number == number } }
+                ?: tracks.firstOrNull()
+        }
+
         val result = if (details != null) {
+            val customFields = mutableMapOf<String, String>()
+            (candidate?.recordLabel ?: details.recordLabel)?.let { customFields["record_label"] = it }
+            (candidate?.comment ?: details.comment)?.let { customFields["comment"] = it }
+
             AudioMetadata(
-                title = details.tracks.find { it.number == 1 }?.title ?: details.title,
-                artist = details.artist,
-                album = details.title,
-                albumArtist = details.artist,
-                year = details.year?.toString(),
-                genre = details.genre,
-                trackNumber = details.tracks.firstOrNull()?.number,
-                totalTracks = details.trackCount,
-                discNumber = details.tracks.firstOrNull()?.discNumber ?: details.discNumber,
-                totalDiscs = details.discCount,
-                lyrics = asyncLyrics?.toLrcFormat(),
-                albumArt = albumArt
+                title = candidate?.songTitle?.takeIf { it.isNotBlank() }
+                    ?: selectedTrack?.title
+                    ?: details.title,
+                artist = candidate?.artist?.takeIf { it.isNotBlank() } ?: details.artist,
+                album = candidate?.albumTitle?.takeIf { it.isNotBlank() } ?: details.title,
+                albumArtist = candidate?.albumArtist?.takeIf { it.isNotBlank() }
+                    ?: details.albumArtist ?: details.artist,
+                year = candidate?.year?.toString() ?: details.year?.toString(),
+                genre = candidate?.genre ?: details.genre,
+                trackNumber = candidate?.trackNumber ?: selectedTrack?.number ?: details.trackNumber,
+                totalTracks = candidate?.trackCount ?: details.trackCount,
+                discNumber = candidate?.discNumber
+                    ?: selectedTrack?.discNumber
+                    ?: details.discNumber,
+                totalDiscs = candidate?.discCount ?: details.discCount,
+                comment = candidate?.comment ?: details.comment,
+                lyrics = candidate?.lyrics ?: asyncLyrics?.toLrcFormat(),
+                albumArt = albumArt,
+                customFields = customFields
             )
         } else if (candidate != null) {
             // 构建自定义字段
@@ -806,28 +785,17 @@ class OnlineMetadataViewModel @AssistedInject constructor(
     }
 
     fun clearSelection() {
+        selectionToken += 1
         _selectedRelease.update { null }
         _selectedReleaseCandidate.update { null }
         selectedSyncedLyrics = null
         _downloadedAlbumArt.update { null }
-
+        _isSelectingRelease.update { false }
+        _hasAppliedForCurrentSelection.update { false }
     }
 
     fun clearErrorMessage() {
         
-    }
-
-    private fun parseFromFileName(name: String): ParsedFileName {
-        val cleaned = sanitizeSearchSeed(name).orEmpty()
-        val split = cleaned
-            .split(Regex("\\s*[-\u2013\u2014]\\s*"), limit = 3)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        return when (split.size) {
-            2 -> ParsedFileName(artist = split[0], title = split[1], album = null)
-            3 -> ParsedFileName(artist = split[0], album = split[1], title = split[2])
-            else -> ParsedFileName(artist = null, title = cleaned.takeIf { it.isNotBlank() }, album = null)
-        }
     }
 
     private fun sanitizeSearchSeed(value: String?): String? {
@@ -855,12 +823,6 @@ data class OnlineSearchQuery(
     val fromTags: Boolean = false
 )
 
-private data class ParsedFileName(
-    val artist: String?,
-    val title: String?,
-    val album: String?
-)
-
 data class SearchProgressState(
     val results: List<OnlineRelease> = emptyList(),
     val completedSources: Set<OnlineSource> = emptySet(),
@@ -868,9 +830,11 @@ data class SearchProgressState(
     val startedSources: Set<OnlineSource> = emptySet(),  // 实际开始搜索的源
     val isSearching: Boolean = false,
     val isLyricsSearching: Boolean = false,
-    val hasAnyResults: Boolean = false
+    val hasAnyResults: Boolean = false,
+    val missingTitle: Boolean = false
 ) {
     fun toUiState(): OnlineMetadataUiState = when {
+        missingTitle -> OnlineMetadataUiState.MissingTitle
         isSearching && results.isEmpty() -> OnlineMetadataUiState.Searching
         (isSearching || isLyricsSearching) && results.isNotEmpty() -> {
             OnlineMetadataUiState.PartialResults(results)
@@ -889,6 +853,7 @@ data class SearchProgressState(
 sealed class OnlineMetadataUiState {
     data object Idle : OnlineMetadataUiState()
     data object Searching : OnlineMetadataUiState()
+    data object MissingTitle : OnlineMetadataUiState()
     data class PartialResults(val releases: List<OnlineRelease>) : OnlineMetadataUiState()
     data object NoResults : OnlineMetadataUiState()
     data class Results(val releases: List<OnlineRelease>) : OnlineMetadataUiState()

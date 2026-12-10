@@ -260,8 +260,8 @@ fun ArtistDetailScreen(
                                     val albumInfo = albumsSorted[page]
                                     val albumArtPath = albumCovers[albumInfo.name]
                                     val albumId = albumInfo.files.firstOrNull {
-                                        it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0
-                                    }?.mediaStoreAlbumId
+                                        it.coverAlbumId != null
+                                    }?.coverAlbumId
 
                                     AlbumCard(
                                         albumName = albumInfo.name,
@@ -292,8 +292,8 @@ fun ArtistDetailScreen(
                                     val albumInfo = albumsSorted[page]
                                     val albumArtPath = albumCovers[albumInfo.name]
                                     val albumId = albumInfo.files.firstOrNull {
-                                        it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0
-                                    }?.mediaStoreAlbumId
+                                        it.coverAlbumId != null
+                                    }?.coverAlbumId
 
                                     AlbumCard(
                                         albumName = albumInfo.name,

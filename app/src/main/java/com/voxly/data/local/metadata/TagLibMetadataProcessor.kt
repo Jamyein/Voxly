@@ -92,6 +92,11 @@ class TagLibMetadataProcessor @Inject constructor(
         const val CUSTOM_REPLAYGAIN_TRACK_PEAK = "REPLAYGAIN_TRACK_PEAK"
         const val CUSTOM_REPLAYGAIN_ALBUM_GAIN = "REPLAYGAIN_ALBUM_GAIN"
         const val CUSTOM_REPLAYGAIN_ALBUM_PEAK = "REPLAYGAIN_ALBUM_PEAK"
+        const val CUSTOM_REPLAYGAIN_TRACK_LOUDNESS = "REPLAYGAIN_TRACK_LOUDNESS"
+        const val CUSTOM_REPLAYGAIN_ALBUM_LOUDNESS = "REPLAYGAIN_ALBUM_LOUDNESS"
+        const val CUSTOM_REPLAYGAIN_TRACK_RANGE = "REPLAYGAIN_TRACK_RANGE"
+        const val CUSTOM_REPLAYGAIN_ALBUM_RANGE = "REPLAYGAIN_ALBUM_RANGE"
+        const val CUSTOM_REPLAYGAIN_REFERENCE_LOUDNESS = "REPLAYGAIN_REFERENCE_LOUDNESS"
 
         // Supported extensions
         private val SUPPORTED_EXTENSIONS = setOf(
@@ -293,6 +298,26 @@ class TagLibMetadataProcessor @Inject constructor(
         metadata.customFields[CUSTOM_REPLAYGAIN_ALBUM_PEAK]?.let {
             properties[CUSTOM_REPLAYGAIN_ALBUM_PEAK] = arrayOf(it)
         }
+
+        // The read side has always parsed these five RG keys / the extended
+        // track fields, but the write map dropped them, so an edit silently
+        // erased them (or RG loudness never round-tripped). Keep write and read
+        // in lockstep — see parseTagLibMetadata below.
+        listOf(
+            CUSTOM_REPLAYGAIN_TRACK_LOUDNESS,
+            CUSTOM_REPLAYGAIN_ALBUM_LOUDNESS,
+            CUSTOM_REPLAYGAIN_TRACK_RANGE,
+            CUSTOM_REPLAYGAIN_ALBUM_RANGE,
+            CUSTOM_REPLAYGAIN_REFERENCE_LOUDNESS
+        ).forEach { key ->
+            metadata.customFields[key]?.let { properties[key] = arrayOf(it) }
+        }
+
+        metadata.totalTracks?.let { properties["TRACKTOTAL"] = arrayOf(it.toString()) }
+        metadata.totalDiscs?.let { properties["DISCTOTAL"] = arrayOf(it.toString()) }
+        metadata.lyricist?.let { properties["LYRICIST"] = arrayOf(it) }
+        metadata.conductor?.let { properties["CONDUCTOR"] = arrayOf(it) }
+        metadata.originalArtist?.let { properties["ORIGINALARTIST"] = arrayOf(it) }
 
         return properties
     }
@@ -647,6 +672,17 @@ class TagLibMetadataProcessor @Inject constructor(
         }
         findKeyIgnoreCase(propertyMap, CUSTOM_REPLAYGAIN_ALBUM_PEAK)?.let { actualKey ->
             propertyMap[actualKey]?.firstOrNull()?.let { customFields[CUSTOM_REPLAYGAIN_ALBUM_PEAK] = it }
+        }
+        listOf(
+            CUSTOM_REPLAYGAIN_TRACK_LOUDNESS,
+            CUSTOM_REPLAYGAIN_ALBUM_LOUDNESS,
+            CUSTOM_REPLAYGAIN_TRACK_RANGE,
+            CUSTOM_REPLAYGAIN_ALBUM_RANGE,
+            CUSTOM_REPLAYGAIN_REFERENCE_LOUDNESS
+        ).forEach { key ->
+            findKeyIgnoreCase(propertyMap, key)?.let { actualKey ->
+                propertyMap[actualKey]?.firstOrNull()?.let { customFields[key] = it }
+            }
         }
 
         // Normalize track number

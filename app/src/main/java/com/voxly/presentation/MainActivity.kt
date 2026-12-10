@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +30,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.core.util.CrashReporter
+import com.voxly.core.util.PerfLog
 import com.voxly.presentation.navigation.MP3TagNavHost
 import com.voxly.presentation.theme.MP3TagTheme
 import com.voxly.presentation.viewmodel.LibraryScanViewModel
@@ -47,8 +49,12 @@ class MainActivity : AppCompatActivity() {
 
         // A previous run ended in a crash/freeze we could not surface inline (ANR,
         // native crash, or a Java crash while backgrounded): show the report page
-        // instead of the normal UI, then finish this activity.
-        CrashReporter.consumePendingReport()?.let { pending ->
+        // instead of the normal UI, then finish this activity. The persistent
+        // crash_page_attempts cap refuses a crash-page-boot-loop (a render bug in the
+        // page itself records a NEW pending report on each launch — without the cap
+        // that loops forever across process recreations).
+        val pending = CrashReporter.consumePendingReport()
+        if (pending != null && CrashReporter.shouldLaunchCrashPage(this)) {
             CrashReporter.launchCrashPage(this, pending.file, pending.type)
             finish()
             return
@@ -91,6 +97,7 @@ class MainActivity : AppCompatActivity() {
 
             // Keep splash screen visible while initializing
             LaunchedEffect(Unit) {
+                PerfLog.at("M1/initializeApp.requested")
                 libraryScanViewModel.initializeApp()
             }
 
@@ -102,6 +109,7 @@ class MainActivity : AppCompatActivity() {
             LaunchedEffect(libraryInitialized) {
                 if (libraryInitialized) {
                     isReady = true
+                    PerfLog.at("M1/libraryInitialized")
                 }
             }
             splashScreen.setKeepOnScreenCondition { !isReady }
@@ -152,5 +160,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        // Perf probe (M1): first drawn frame is the cold-start boundary the user feels.
+        window.decorView.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    window.decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                    PerfLog.at("M1/firstFrame")
+                    return true
+                }
+            }
+        )
     }
 }

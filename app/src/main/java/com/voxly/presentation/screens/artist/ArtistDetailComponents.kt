@@ -79,6 +79,8 @@ fun HeroSection(
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
     val artistNameKey = createArtistNameSharedElementKey(artistName)
     val avatarShape = MaterialShapes.Sunny.toShape()
+    // 首帧复用列表头像已解码的 Painter，原图就绪后自动切换。
+    val handoffPainter = remember(coverPath) { CoverTransitionBridge.takeSource(coverPath) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -146,6 +148,7 @@ fun HeroSection(
                         size = 200.dp,
                         modifier = Modifier.fillMaxSize(),
                         clipShape = avatarShape,
+                        handoffPainter = handoffPainter,
                         // 封面连续性桥：pop 回列表时网格项按 artist.coverPath 同步读回这张
                         // Painter（与网格项同源同 URI），盖住其异步重加载的 shimmer 占位层。
                         onSuccess = { result ->
@@ -251,6 +254,7 @@ fun SongListItem(
                             .sharedElement(
                                 coverSharedState,
                                 animatedVisibilityScope = animatedVisibilityScope,
+                                boundsTransform = rememberSharedElementBoundsTransform(),
                                 clipInOverlayDuringTransition = morphClip
                             )
                     }
@@ -262,10 +266,13 @@ fun SongListItem(
             ) {
                 AlbumArtImage(
                     filePath = audioFile.path,
-                    albumId = audioFile.mediaStoreAlbumId,
+                    albumId = audioFile.coverAlbumId,
                     contentDescription = audioFile.metadata.title,
                     size = 48.dp,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    onSuccess = { result ->
+                        CoverTransitionBridge.publishSource(audioFile.path, result.painter)
+                    }
                 )
                 // 封面连续性桥：pop 时同步读编辑器封面 Painter（像素级同一），盖住行侧异步占位层。
                 CoverTransitionBridge.coverByPath[audioFile.path]?.let { painter ->

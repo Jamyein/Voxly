@@ -142,7 +142,7 @@ object OnlineRecordingMapper {
     
     /**
      * 构建 QQ Music 封面 URL
-     * 正确格式: https://y.gtimg.cn/music/photo_new/T002R500x500M000{albumMid}.jpg
+     * 正确格式: https://y.gtimg.cn/music/photo_new/T002R1500x1500M000{albumMid}.jpg
      */
     private fun buildQQCoverUrl(
         albumMid: String?,
@@ -159,16 +159,16 @@ object OnlineRecordingMapper {
             }
         }
         
-        // 使用albumMid构建URL (格式: T002R500x500M000 + mid)
+        // 使用albumMid构建URL (格式: T002R1500x1500M000 + mid)
         val mid = albumMid?.trim().orEmpty()
         if (mid.isNotBlank()) {
-            return "https://y.gtimg.cn/music/photo_new/T002R500x500M000${mid}.jpg"
+            return "https://y.gtimg.cn/music/photo_new/T002R1500x1500M000${mid}.jpg"
         }
-        
+
         // 使用fallbackId构建URL
         val id = fallbackId?.trim().orEmpty()
         if (id.isNotBlank()) {
-            return "https://y.gtimg.cn/music/photo_new/T002R500x500M000${id}.jpg"
+            return "https://y.gtimg.cn/music/photo_new/T002R1500x1500M000${id}.jpg"
         }
         
         return null

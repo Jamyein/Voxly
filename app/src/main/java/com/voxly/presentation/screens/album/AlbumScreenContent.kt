@@ -11,13 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.R
+import com.voxly.data.local.AlbumLayoutMode
 import com.voxly.data.local.AlbumSortOption
 import com.voxly.domain.model.AlbumGroup
 import com.voxly.domain.model.AudioFile
@@ -61,6 +63,7 @@ import com.voxly.presentation.components.SortMenuButton
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
+import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.components.chainNestedScrollConnections
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
@@ -75,6 +78,24 @@ import com.voxly.presentation.screens.filebrowser.getLeadingCharacter
 import com.voxly.presentation.viewmodel.AlbumViewModel
 import com.voxly.presentation.viewmodel.ScrollPosition
 
+/** 顶栏单按钮布局切换：图标/描述指向下一个布局，点击在网格与唱片集之间切换。 */
+@Composable
+private fun AlbumLayoutToggle(
+    current: AlbumLayoutMode,
+    onSelect: (AlbumLayoutMode) -> Unit
+) {
+    val target = if (current == AlbumLayoutMode.GRID) AlbumLayoutMode.COLLECTION else AlbumLayoutMode.GRID
+    IconButton(onClick = { onSelect(target) }) {
+        Icon(
+            imageVector = if (target == AlbumLayoutMode.GRID) Icons.Filled.GridView else Icons.Filled.Album,
+            contentDescription = stringResource(
+                if (target == AlbumLayoutMode.GRID) R.string.album_layout_grid
+                else R.string.album_layout_collection
+            )
+        )
+    }
+}
+
 /**
  * Extracts the best cover file path for an album.
  * Prefers files with MediaStore album ID, falls back to first file.
@@ -87,9 +108,9 @@ private fun AlbumGroup.coverFilePath(): String? {
  * Extracts the best cover file for an album.
  * Prefers files with MediaStore album ID, falls back to first file.
  */
-private fun AlbumGroup.coverFile(): com.voxly.domain.model.AudioFile? {
+internal fun AlbumGroup.coverFile(): com.voxly.domain.model.AudioFile? {
     return files.firstOrNull {
-        it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0
+        it.coverAlbumId != null
     } ?: files.firstOrNull()
 }
 
@@ -119,6 +140,7 @@ internal fun AlbumScreenContent(
     val albums by viewModel.sortedAlbums.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val sortOption by viewModel.sortOption.collectAsStateWithLifecycle(initialValue = AlbumSortOption.NAME_ASC.name)
+    val layoutModeValue by viewModel.layoutMode.collectAsStateWithLifecycle(initialValue = AlbumLayoutMode.GRID.name)
     var scrollToTopTrigger by remember { mutableIntStateOf(0) }
     var isSortExpanded by remember { mutableStateOf(false) }
     // Incremented on every real sort switch (menu click). A fresh composition (tab re-entry)
@@ -144,8 +166,16 @@ internal fun AlbumScreenContent(
         }
     }
 
-    val savedScrollPosition = remember(currentSortOption) {
-        viewModel.getScrollPosition("album_list_${currentSortOption.name}")
+    val currentLayoutMode = remember(layoutModeValue) {
+        try {
+            AlbumLayoutMode.valueOf(layoutModeValue)
+        } catch (e: IllegalArgumentException) {
+            AlbumLayoutMode.GRID
+        }
+    }
+
+    val savedScrollPosition = remember(currentSortOption, currentLayoutMode) {
+        viewModel.getScrollPosition("album_list_${currentLayoutMode.name}_${currentSortOption.name}")
     }
 
     var previousSortOptionName by remember { mutableStateOf<String?>(null) }
@@ -156,10 +186,10 @@ internal fun AlbumScreenContent(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Force the top bar fully expanded while the search panel is open, so the
-    // panel position under it never jumps when the bar was previously collapsed.
-    LaunchedEffect(searchActive) {
-        if (searchActive) scrollBehavior.state.heightOffset = 0f
+    // Programmatic scrolling does not drive the collapsing bar; expand it explicitly
+    // alongside AlbumTabContent's scroll-to-top effect.
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) scrollBehavior.animateExpand()
     }
 
     // Get the bottom-bar visibility controller (provided by the host Scaffold via
@@ -201,6 +231,12 @@ internal fun AlbumScreenContent(
                 },
                 scrollBehavior = scrollBehavior,
                 actions = {
+                    AlbumLayoutToggle(
+                        current = currentLayoutMode,
+                        onSelect = { mode ->
+                            if (mode != currentLayoutMode) viewModel.setLayoutMode(mode)
+                        }
+                    )
                     IconButton(onClick = onShowSearchSheet) {
                         Icon(
                             imageVector = Icons.Default.Search,
@@ -254,17 +290,22 @@ internal fun AlbumScreenContent(
                         // Key on the sort so the grid is recreated exactly when the re-sorted
                         // list lands: after a real switch (sortChangeCount > 0) it starts at the
                         // top; on tab re-entry (fresh composition, count == 0) it restores.
-                        key(currentSortOption) {
+                        key(currentSortOption, currentLayoutMode) {
                             AlbumTabContent(
                                 albums = albums,
                                 onAlbumClick = onAlbumClick,
                                 scrollToTopTrigger = scrollToTopTrigger,
                                 sortOption = currentSortOption,
+                                layoutMode = currentLayoutMode,
                                 startFromTop = sortChangeCount > 0,
                                 savedScrollPosition = savedScrollPosition,
                                 onSaveScrollPosition = { index, offset ->
                                     val sortKey = previousSortOptionName ?: currentSortOption.name
-                                    viewModel.saveScrollPosition("album_list_$sortKey", index, offset)
+                                    viewModel.saveScrollPosition(
+                                        "album_list_${currentLayoutMode.name}_$sortKey",
+                                        index,
+                                        offset
+                                    )
                                 },
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope
@@ -293,6 +334,7 @@ internal fun AlbumTabContent(
     onAlbumClick: (AlbumGroup) -> Unit,
     scrollToTopTrigger: Int = 0,
     sortOption: AlbumSortOption? = null,
+    layoutMode: AlbumLayoutMode = AlbumLayoutMode.GRID,
     startFromTop: Boolean = false,
     savedScrollPosition: com.voxly.presentation.viewmodel.ScrollPosition? = null,
     onSaveScrollPosition: ((Int, Int) -> Unit)? = null,
@@ -310,7 +352,7 @@ internal fun AlbumTabContent(
 
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) {
-            gridState.scrollToItem(0)
+            gridState.animateScrollToItem(0)
         }
     }
 
@@ -319,6 +361,21 @@ internal fun AlbumTabContent(
         onDispose {
             onSaveScrollPosition?.invoke(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
         }
+    }
+
+    if (layoutMode == AlbumLayoutMode.COLLECTION) {
+        AlbumCollectionContent(
+            albums = albums,
+            onAlbumClick = onAlbumClick,
+            sortOption = sortOption,
+            scrollToTopTrigger = scrollToTopTrigger,
+            startFromTop = startFromTop,
+            savedScrollPosition = savedScrollPosition,
+            onSaveScrollPosition = onSaveScrollPosition,
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope
+        )
+        return
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -359,11 +416,7 @@ internal fun AlbumTabContent(
                         val album = albums[index]
                         val onItemClick = remember(album) { { onAlbumClick(album) } }
                         Box(
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = null,
-                                fadeOutSpec = null,
-                                placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                            )
+                            modifier = Modifier
                         ) {
                             AlbumGridItem(
                                 album = album,
@@ -380,7 +433,7 @@ internal fun AlbumTabContent(
                     covers = remember(albums) {
                         albums.map { album ->
                             val f = album.coverFile()
-                            if (f != null) f.path to f.mediaStoreAlbumId else null to null
+                            if (f != null) f.path to f.coverAlbumId else null to null
                         }
                     }
                 )
@@ -424,7 +477,7 @@ internal fun AlbumYearGroupedContent(
 
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) {
-            gridState.scrollToItem(0)
+            gridState.animateScrollToItem(0)
         }
     }
 
@@ -476,11 +529,7 @@ internal fun AlbumYearGroupedContent(
                     val album = yearGroup.albums[albumIndex]
                     val onItemClick = remember(album) { { onAlbumClick(album) } }
                     Box(
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = null,
-                            fadeOutSpec = null,
-                            placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                        )
+                        modifier = Modifier
                     ) {
                         AlbumGridItem(
                             album = album,
@@ -500,7 +549,7 @@ internal fun AlbumYearGroupedContent(
                 yearGroups.flatMap { group ->
                     listOf<Pair<String?, Long?>>(null to null) + group.albums.map { album ->
                         val f = album.coverFile()
-                        if (f != null) f.path to f.mediaStoreAlbumId else null to null
+                        if (f != null) f.path to f.coverAlbumId else null to null
                     }
                 }
             }

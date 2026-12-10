@@ -199,7 +199,7 @@ internal fun AudioFileListWithIndexer(
 
         LazyListCoverPreloader(
             listState = listState,
-            covers = remember(files) { files.map { it.path to it.mediaStoreAlbumId } }
+            covers = remember(files) { files.map { it.path to it.coverAlbumId } }
         )
 
         if (showIndexer) {

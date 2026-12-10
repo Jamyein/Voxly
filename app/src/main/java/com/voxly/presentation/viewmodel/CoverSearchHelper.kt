@@ -3,7 +3,6 @@ package com.voxly.presentation.viewmodel
 import com.voxly.data.remote.downloadImageBytes
 import com.voxly.data.repository.AggregatedOnlineMetadataRepository
 import com.voxly.domain.repository.OnlineRecording
-import com.voxly.domain.repository.OnlineSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -145,19 +144,10 @@ class CoverSearchHelper @Inject constructor(
             return null
         }
 
-        val oldPreferred = aggregatedOnlineMetadataRepository.preferredSource
-        return try {
-            val targetSource = when (recording.source) {
-                OnlineSource.MUSICBRAINZ -> AggregatedOnlineMetadataRepository.DataSource.MUSICBRAINZ
-                OnlineSource.ITUNES -> AggregatedOnlineMetadataRepository.DataSource.ITUNES
-                OnlineSource.NETEASE -> AggregatedOnlineMetadataRepository.DataSource.NETEASE
-                OnlineSource.QQ_MUSIC -> AggregatedOnlineMetadataRepository.DataSource.QQ_MUSIC
-                else -> AggregatedOnlineMetadataRepository.DataSource.BOTH
-            }
-            aggregatedOnlineMetadataRepository.preferredSource = targetSource
-
-            val coverResult = aggregatedOnlineMetadataRepository.getCoverArt(releaseId)
-            coverResult.fold(
+        // The source is passed explicitly: no singleton-wide `preferredSource` mutation,
+        // so a concurrent search is never restricted to one provider.
+        return aggregatedOnlineMetadataRepository.getCoverArtForSource(recording.source, releaseId)
+            .fold(
                 onSuccess = { cover ->
                     if (cover != null) {
                         _coverFetchMessage.emit("Cover fetched successfully")
@@ -171,9 +161,6 @@ class CoverSearchHelper @Inject constructor(
                     null
                 }
             )
-        } finally {
-            aggregatedOnlineMetadataRepository.preferredSource = oldPreferred
-        }
     }
 
     /**

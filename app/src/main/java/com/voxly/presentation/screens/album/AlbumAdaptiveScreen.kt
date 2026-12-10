@@ -1,10 +1,8 @@
 package com.voxly.presentation.screens.album
 
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
@@ -32,12 +30,13 @@ import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import com.voxly.presentation.components.openMetadataFor
 import com.voxly.presentation.navigation.AlbumDetail
 import com.voxly.presentation.navigation.MetadataEditor
+import com.voxly.presentation.navigation.RootBackTarget
+import com.voxly.presentation.navigation.RootPageBackHandler
 import com.voxly.presentation.screens.metadata.AdaptiveMetadataEditorContainer
 import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.viewmodel.AlbumDetailViewModel
 import com.voxly.presentation.viewmodel.AlbumViewModel
 import com.voxly.presentation.viewmodel.MetadataEditorViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class, ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -70,7 +69,9 @@ fun AlbumAdaptiveScreen(
 
     var showSearchSheet by remember { mutableStateOf(false) }
 
-    val canCloseDetailPane = !isSinglePane && navigator.currentDestination != null
+    // Expanded width renders the list only — a detail pane left over from a narrower window is
+    // not on screen and must not own back gestures.
+    val canCloseDetailPane = !isExpandedWidth && !isSinglePane && navigator.currentDestination != null
 
     LaunchedEffect(isSinglePane, isExpandedWidth, onNavigateToAlbumDetail) {
         if (!isExpandedWidth && isSinglePane && onNavigateToAlbumDetail != null) {
@@ -78,23 +79,45 @@ fun AlbumAdaptiveScreen(
         }
     }
 
-    val detailPaneState = remember { SeekableTransitionState(initialState = false) }
-
-    PredictiveBackHandler(enabled = canCloseDetailPane) { progress ->
-        try {
-            progress.collect { backEvent ->
-                detailPaneState.seekTo(fraction = backEvent.progress)
+    // Window grown to expanded: silently drop the now-hidden pane and its embedded detail state.
+    LaunchedEffect(isExpandedWidth) {
+        if (isExpandedWidth) {
+            selectedFileForEditing = null
+            selectedAlbum = null
+            if (navigator.currentDestination != null) {
+                navigator.navigateBack()
             }
-            if (canCloseDetailPane) {
-                detailPaneState.animateTo(targetState = true)
-                coroutineScope.launch {
-                    navigator.navigateBack()
-                }
-            }
-        } catch (e: CancellationException) {
-            detailPaneState.snapTo(targetState = false)
         }
     }
+
+    val closeDetailPane: () -> Unit = {
+        selectedFileForEditing = null
+        selectedAlbum = null
+        coroutineScope.launch { navigator.navigateBack() }
+    }
+
+    RootPageBackHandler(
+        targets = listOf(
+            // Pane-embedded levels first: back only clears them, the pane itself stays put.
+            RootBackTarget(
+                isActive = selectedFileForEditing != null,
+                onBack = {
+                    selectedFileForEditing = null
+                    fileSwitchCounter++
+                },
+            ),
+            RootBackTarget(
+                isActive = selectedAlbum != null,
+                onBack = { selectedAlbum = null },
+            ),
+            RootBackTarget(
+                isActive = canCloseDetailPane,
+                onProgress = { navigator.seekBack(fraction = it) },
+                onCancel = { navigator.seekBack(fraction = 0f) },
+                onBack = closeDetailPane,
+            ),
+        )
+    )
 
     val onAlbumClick: (AlbumGroup) -> Unit = remember(isSinglePane, isExpandedWidth, onNavigateToAlbumDetail, coroutineScope) {
         { album ->
@@ -206,9 +229,11 @@ fun AlbumAdaptiveScreen(
                                         selectedFileForEditing = filePath
                                     }
                                 },
-                                initialCoverPath = currentAlbum.coverPath ?: currentAlbum.files.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }?.path ?: currentAlbum.files.firstOrNull()?.path,
-                                initialCoverAlbumId = currentAlbum.files.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }?.mediaStoreAlbumId ?: currentAlbum.files.firstOrNull()?.mediaStoreAlbumId,
-                                viewModel = detailViewModel
+                                initialCoverPath = currentAlbum.coverPath ?: currentAlbum.files.firstOrNull { it.coverAlbumId != null }?.path ?: currentAlbum.files.firstOrNull()?.path,
+                                initialCoverAlbumId = currentAlbum.files.firstOrNull { it.coverAlbumId != null }?.coverAlbumId ?: currentAlbum.files.firstOrNull()?.coverAlbumId,
+                                viewModel = detailViewModel,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope
                             )
                         }
                     } else {

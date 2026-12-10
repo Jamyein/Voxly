@@ -3,6 +3,7 @@ package com.voxly.presentation.components
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -18,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -67,6 +69,7 @@ fun NetworkCoverImage(
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    size: Dp = 200.dp,
     placeholder: @Composable () -> Unit = {
         Box(
             modifier = modifier,
@@ -86,9 +89,11 @@ fun NetworkCoverImage(
         return
     }
 
+    val px = with(LocalDensity.current) { size.roundToPx() }
     AsyncImage(
         model = ImageRequest.Builder(LocalContext.current)
             .data(url)
+            .size(px)
             .crossfade(true)
             .build(),
         contentDescription = contentDescription,
@@ -111,6 +116,8 @@ fun AlbumArtImage(
     shimmerWhileLoading: Boolean = true,
     clipShape: Shape? = null,
     onSuccess: ((AsyncImagePainter.State.Success) -> Unit)? = null,
+    // 共享过渡首帧复用源端（列表/网格）已解码的 Painter，原位图就绪即消失。
+    handoffPainter: Painter? = null,
     placeholder: @Composable () -> Unit = { DefaultAlbumArtPlaceholder(size = size) }
 ) {
     val context = LocalContext.current
@@ -135,6 +142,12 @@ fun AlbumArtImage(
         }
     }
 
+    val asyncModifier = if (clipShape != null) {
+            Modifier.fillMaxSize().clip(clipShape)
+        } else {
+            Modifier.fillMaxSize()
+        }
+
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
@@ -146,6 +159,12 @@ fun AlbumArtImage(
         // the crossfade. Layering removes that gap by construction.
         when {
             loadFailed -> placeholder()
+            !imageLoaded && handoffPainter != null -> Image(
+                painter = handoffPainter,
+                contentDescription = contentDescription,
+                modifier = asyncModifier,
+                contentScale = contentScale
+            )
             !imageLoaded -> {
                 if (shimmerWhileLoading) {
                     ShimmerAlbumArtPlaceholder(isAnimating = isLoading && !loadFailed)
@@ -169,12 +188,7 @@ fun AlbumArtImage(
                 imageRequestBuilder.applySharedMemoryCache(cacheKey)
             }
 
-            val asyncModifier = if (clipShape != null) {
-                    Modifier.fillMaxSize().clip(clipShape)
-                } else {
-                    Modifier.fillMaxSize()
-                }
-                AsyncImage(
+            AsyncImage(
                     model = imageRequestBuilder.build(),
                     contentDescription = contentDescription,
                     modifier = asyncModifier.focusable(false),

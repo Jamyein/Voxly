@@ -1,5 +1,6 @@
 package com.voxly.data.local.scanner
 
+import com.voxly.core.util.PerfLog
 import com.voxly.core.util.SortUtil
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.SettingsDataStore
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +43,15 @@ import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
+
+/** Albums without a real tag sort after every named album. */
+private const val UNKNOWN_ALBUM_SORT_KEY = "\uFFFF"
+
+/**
+ * Bump when the album/artist key derivation or group construction changes: a
+ * persisted aggregate snapshot written by an older algorithm must not be hydrated.
+ */
+private const val AGGREGATION_VERSION = 2
 
 /**
  * Aggregates audio files into albums and artists.
@@ -138,7 +149,8 @@ class AlbumArtistAggregator @Inject constructor(
         filterSettings
     ) { files, settings ->
         filterEngine.applyFilters(files, settings)
-    }.stateIn(
+    }.onEach { PerfLog.at("M5/filteredAllAudios", "n=${it.size}") }
+        .stateIn(
         scope = applicationScope,
         started = SharingStarted.Eagerly,
         initialValue = emptyList()
@@ -235,7 +247,12 @@ class AlbumArtistAggregator @Inject constructor(
                     is CacheChange.FullRefresh -> {
                         Timber.d(TAG, "FullRefresh received, re-building aggregates")
                         val config = aggregationConfig.first()
-                        buildAggregatesFromFiles(freshFilteredLibrary(), config)
+                        // Serialize with the batch patch path: both replace the
+                        // whole maps, and an unserialized interleave can drop the
+                        // other side's work.
+                        aggregatorMutex.withLock {
+                            buildAggregatesFromFiles(freshFilteredLibrary(), config)
+                        }
                     }
                     is CacheChange.FileUpdated -> {
                         Timber.d(TAG, "FileUpdated: ${change.filePath}, albumKey=${change.albumKey}")
@@ -267,50 +284,80 @@ class AlbumArtistAggregator @Inject constructor(
                             val filtered = freshFilteredLibrary()
                             val config = aggregationConfig.first()
 
-                            // Group the changed files by album key ONCE (O(N)) instead
-                            // of re-filtering the whole list per key (O(K·N)).
-                            val affectedFiles = change.filePaths.toSet()
-                            val changedFiles = filtered.filter { it.path in affectedFiles }
-                            val albumsByKey = changedFiles.groupBy { CacheChangeKeys.extractAlbumKey(it) }
-                            // Derive affected artist keys from the changed files with the
-                            // same name-based key logic as the full build (the event's
-                            // artistKeys use extractArtistKey, which never matches the
-                            // split-name groups).
-                            val artistsByKey = changedFiles
+                            // Rebuild the affected groups from the FULL filtered
+                            // library — never from the changed subset. A batch only
+                            // rewrites part of an album/artist (progressive scan,
+                            // enrichment batch, batch edit), so replacing a group
+                            // with the changed files alone would silently drop every
+                            // unchanged member. Grouping the full library once is
+                            // O(N) and keeps each group's file list complete.
+                            val changedPaths = change.filePaths.toSet()
+                            val separators = if (config.separatorEnabled) config.separators else emptySet()
+                            val albumsByKey = filtered.groupBy { CacheChangeKeys.extractAlbumKey(it) }
+                            val artistsByKey = filtered
                                 .flatMap { file ->
-                                    CacheChangeKeys.extractArtistKeysWithSeparators(
-                                        file,
-                                        if (config.separatorEnabled) config.separators else emptySet()
-                                    ).map { key -> key to file }
+                                    CacheChangeKeys.extractArtistKeysWithSeparators(file, separators)
+                                        .map { key -> key to file }
                                 }
                                 .groupBy({ it.first }, { it.second })
+
+                            // Affected album keys: the event's new keys plus the keys
+                            // that currently own a changed path (an album-tag edit
+                            // moves a file between groups, so the old group must be
+                            // re-evaluated too).
+                            val affectedAlbumKeys = LinkedHashSet<String>(change.albumKeys)
+                            changedPaths.forEach { path ->
+                                _fileAlbumMap[path]?.let(affectedAlbumKeys::add)
+                            }
+
+                            // Artists have no reverse index: one pass over the current
+                            // groups finds every group holding a changed path, then the
+                            // changed files' new keys are added.
+                            val affectedArtistKeys = LinkedHashSet<String>()
+                            _artistsMap.value.forEach { (key, group) ->
+                                if (group.files.any { it.path in changedPaths }) {
+                                    affectedArtistKeys.add(key)
+                                }
+                            }
+                            filtered.forEach { file ->
+                                if (file.path in changedPaths) {
+                                    affectedArtistKeys.addAll(
+                                        CacheChangeKeys.extractArtistKeysWithSeparators(file, separators)
+                                    )
+                                }
+                            }
 
                             // Resolve display names for id-backed artists in one batch
                             // MediaStore query instead of one round-trip per artist.
                             val artistDisplayNames = if (config.separatorEnabled) {
                                 emptyMap()
                             } else {
-                                val artistIds = artistsByKey.keys.mapNotNull { key ->
-                                    artistsByKey[key]?.lastOrNull()?.mediaStoreArtistId?.takeIf { it > 0 }
+                                val artistIds = affectedArtistKeys.mapNotNull { key ->
+                                    artistsByKey[key]?.firstOrNull { (it.mediaStoreArtistId ?: 0) > 0 }
+                                        ?.mediaStoreArtistId
                                 }.toSet()
                                 if (artistIds.isEmpty()) emptyMap()
                                 else mediaStoreDataSource.queryArtistNames(artistIds.toList())
                             }
                             artistNameCache.putAll(artistDisplayNames)
 
-                            Timber.d(TAG, "FilesBatchUpdated: incremental rebuild (albums=${albumsByKey.size}, artists=${artistsByKey.size}, files=$changedSize)")
+                            Timber.d(TAG, "FilesBatchUpdated: incremental rebuild (albums=${affectedAlbumKeys.size}, artists=${affectedArtistKeys.size}, files=$changedSize)")
                             aggregatorMutex.withLock {
-                                change.albumKeys.forEach { albumKey ->
+                                affectedAlbumKeys.forEach { albumKey ->
                                     applyFilteredToAlbum(albumKey, albumsByKey[albumKey].orEmpty())
                                 }
-                                artistsByKey.forEach { (artistKey, files) ->
-                                    val id = files.lastOrNull()?.mediaStoreArtistId?.takeIf { it > 0 }
-                                    applyFilteredToArtist(
-                                        artistKey,
-                                        files,
-                                        config,
-                                        displayName = artistDisplayNames[id] ?: artistKey
-                                    )
+                                affectedArtistKeys.forEach { artistKey ->
+                                    val files = artistsByKey[artistKey].orEmpty()
+                                    val id = files.firstOrNull { (it.mediaStoreArtistId ?: 0) > 0 }
+                                        ?.mediaStoreArtistId
+                                    val displayName = if (config.separatorEnabled) {
+                                        artistKey
+                                    } else {
+                                        id?.let { artistId ->
+                                            artistDisplayNames[artistId] ?: artistNameCache[artistId]
+                                        } ?: artistKey
+                                    }
+                                    applyFilteredToArtist(artistKey, files, config, displayName)
                                 }
                                 emitUpdatedLists()
                             }
@@ -427,6 +474,9 @@ class AlbumArtistAggregator @Inject constructor(
     ): String {
         val contentFp = libraryCache.getContentFingerprint()
         return buildString {
+            append("v:")
+            append(AGGREGATION_VERSION)
+            append('|')
             append(contentFp)
             append("|filter:")
             append(settings.whitelistEnabled)
@@ -522,7 +572,7 @@ class AlbumArtistAggregator @Inject constructor(
                     name = dto.name,
                     albumArtist = dto.albumArtist,
                     files = files.toImmutableList(),
-                    sortKey = SortUtil.toSortablePinyin(dto.name),
+                    sortKey = albumSortKey(dto.name),
                     coverPath = dto.coverPath,
                     year = dto.year
                 )
@@ -571,10 +621,13 @@ class AlbumArtistAggregator @Inject constructor(
      * the same and the work is wasted but not incorrect.
      */
     private suspend fun kickOffInitialBuild() {
+        val cacheLoadStart = PerfLog.now()
         val cachedFiles = libraryCache.getCachedAudioFilesOnce()
+        PerfLog.took("M1/aggregator.loadCache", cacheLoadStart, "files=${cachedFiles.size}")
         // Release the splash as soon as the cache is materialized — aggregate
         // building below can complete in the background and fill the UI.
         _isInitialized.value = true
+        PerfLog.at("M1/aggregator.initialized")
         if (cachedFiles.isEmpty()) {
             Timber.d(TAG, "kickOffInitialBuild: cache empty, waiting for FullRefresh event")
             return
@@ -594,12 +647,15 @@ class AlbumArtistAggregator @Inject constructor(
             if (hydrateFromSnapshot(snapshot, cachedFiles)) {
                 lastSnapshotFingerprint = fingerprint
                 Timber.i(TAG, "kickOffInitialBuild: hydrated")
+                PerfLog.at("M1/aggregator.hydrated", "files=${cachedFiles.size}")
                 return
             }
             Timber.w(TAG, "kickOffInitialBuild: snapshot hydrate failed, rebuilding")
         }
+        val rebuildStart = PerfLog.now()
         val filtered = filterEngine.applyFilters(cachedFiles, settings)
         buildAggregatesFromFiles(filtered, config)
+        PerfLog.took("M1/aggregator.rebuild", rebuildStart, "files=${filtered.size}")
         persistSnapshot()
     }
 
@@ -671,19 +727,18 @@ class AlbumArtistAggregator @Inject constructor(
             listOf(file)
         }
 
-        val albumName = file.metadata.album ?: ""
-        val albumArtist = file.metadata.albumArtist
-        val coverFile = newFiles.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+        val (albumName, albumArtist) = albumIdentity(albumKey, newFiles)
+        val coverFile = newFiles.firstOrNull { it.coverAlbumId != null }
             ?: newFiles.firstOrNull()
         val albumYear = newFiles.mapNotNull { extractAlbumYear(it) }.maxOrNull()
 
         currentMap[albumKey] = AlbumGroup(
             name = albumName,
-            albumArtist = albumArtist?.takeIf { it.isNotBlank() },
+            albumArtist = albumArtist,
             files = newFiles.sortedBy { it.metadata.trackNumber }.toImmutableList(),
-            sortKey = SortUtil.toSortablePinyin(albumName),
+            sortKey = albumSortKey(albumName),
             coverPath = coverFile?.path,
-            year = albumYear
+            year = albumYear.takeIf { albumName.isNotEmpty() }
         )
         _albumsMap.value = currentMap
         
@@ -699,7 +754,7 @@ class AlbumArtistAggregator @Inject constructor(
         if (newFiles.isEmpty()) {
             currentMap.remove(albumKey)
         } else {
-            val coverFile = newFiles.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+            val coverFile = newFiles.firstOrNull { it.coverAlbumId != null }
                 ?: newFiles.firstOrNull()
             val albumYear = newFiles.mapNotNull { extractAlbumYear(it) }.maxOrNull()
 
@@ -724,7 +779,7 @@ class AlbumArtistAggregator @Inject constructor(
             currentMap.remove(artistKey)
         } else {
             val sortedForCover = newFiles.sortedWith(
-                compareByDescending<AudioFile> { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+                compareByDescending<AudioFile> { it.coverAlbumId != null }
                     .thenBy { it.metadata.album }
             )
             val coverFile = sortedForCover.firstOrNull()
@@ -754,7 +809,7 @@ class AlbumArtistAggregator @Inject constructor(
         }
 
         val sortedForCover = newFiles.sortedWith(
-            compareByDescending<AudioFile> { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+            compareByDescending<AudioFile> { it.coverAlbumId != null }
                 .thenBy { it.metadata.album }
         )
         val coverFile = sortedForCover.firstOrNull()
@@ -779,19 +834,18 @@ class AlbumArtistAggregator @Inject constructor(
             listOf(file)
         }
 
-        val albumName = file.metadata.album ?: ""
-        val albumArtist = file.metadata.albumArtist
-        val coverFile = newAlbumFiles.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+        val (albumName, albumArtist) = albumIdentity(albumKey, newAlbumFiles)
+        val coverFile = newAlbumFiles.firstOrNull { it.coverAlbumId != null }
             ?: newAlbumFiles.firstOrNull()
         val albumYear = newAlbumFiles.mapNotNull { extractAlbumYear(it) }.maxOrNull()
 
         currentMap[albumKey] = AlbumGroup(
             name = albumName,
-            albumArtist = albumArtist?.takeIf { it.isNotBlank() },
+            albumArtist = albumArtist,
             files = newAlbumFiles.sortedBy { it.metadata.trackNumber }.toImmutableList(),
-            sortKey = SortUtil.toSortablePinyin(albumName),
+            sortKey = albumSortKey(albumName),
             coverPath = coverFile?.path,
-            year = albumYear
+            year = albumYear.takeIf { albumName.isNotEmpty() }
         )
 
         _albumsMap.value = currentMap
@@ -814,7 +868,7 @@ class AlbumArtistAggregator @Inject constructor(
         }
 
         val sortedForCover = newArtistFiles.sortedWith(
-            compareByDescending<AudioFile> { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+            compareByDescending<AudioFile> { it.coverAlbumId != null }
                 .thenBy { it.metadata.album }
         )
         val coverFile = sortedForCover.firstOrNull()
@@ -843,7 +897,7 @@ class AlbumArtistAggregator @Inject constructor(
                 if (newFiles.isEmpty()) {
                     currentMap.remove(albumKey)
                 } else {
-                    val coverFile = newFiles.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+                    val coverFile = newFiles.firstOrNull { it.coverAlbumId != null }
                         ?: newFiles.firstOrNull()
                     val albumYear = newFiles.mapNotNull { extractAlbumYear(it) }.maxOrNull()
 
@@ -884,29 +938,19 @@ class AlbumArtistAggregator @Inject constructor(
         }
 
         // Derive album identity from the key (mirrors buildAlbumsFromFiles)
-        val first = filesForAlbum.first()
-        val albumName: String
-        val albumArtist: String?
-        if (albumKey.startsWith("id:")) {
-            albumName = first.metadata.album ?: albumKey.removePrefix("id:")
-            albumArtist = first.metadata.albumArtist
-        } else {
-            val parts = albumKey.removePrefix("str:").split("|")
-            albumName = parts.firstOrNull() ?: ""
-            albumArtist = first.metadata.albumArtist?.takeIf { it.isNotBlank() }
-        }
+        val (albumName, albumArtist) = albumIdentity(albumKey, filesForAlbum)
         val coverFile = filesForAlbum.firstOrNull {
-            it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0
+            it.coverAlbumId != null
         } ?: filesForAlbum.firstOrNull()
         val albumYear = filesForAlbum.mapNotNull { extractAlbumYear(it) }.maxOrNull()
 
         currentMap[albumKey] = AlbumGroup(
             name = albumName,
-            albumArtist = albumArtist?.takeIf { it.isNotBlank() },
+            albumArtist = albumArtist,
             files = filesForAlbum.sortedBy { it.metadata.trackNumber }.toImmutableList(),
-            sortKey = SortUtil.toSortablePinyin(albumName),
+            sortKey = albumSortKey(albumName),
             coverPath = coverFile?.path,
-            year = albumYear
+            year = albumYear.takeIf { albumName.isNotEmpty() }
         )
         _albumsMap.value = currentMap
 
@@ -937,7 +981,7 @@ class AlbumArtistAggregator @Inject constructor(
         }
 
         val sortedForCover = filesForArtist.sortedWith(
-            compareByDescending<AudioFile> { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+            compareByDescending<AudioFile> { it.coverAlbumId != null }
                 .thenBy { it.metadata.album }
         )
         val coverFile = sortedForCover.firstOrNull()
@@ -969,6 +1013,7 @@ class AlbumArtistAggregator @Inject constructor(
             _artists.value = artistsList
         }
 
+        PerfLog.at("M5/emitLists", "albums=${albumsList.size} artists=${artistsList.size}")
         // Any mutation funnel marks the snapshot dirty; the debounced saver
         // persists it after the current burst settles.
         snapshotDirty.tryEmit(Unit)
@@ -980,6 +1025,26 @@ class AlbumArtistAggregator @Inject constructor(
 
     /** Same as [keyFor] but as extension for readability. */
     private fun AlbumGroup.key(): String = keyFor(this)
+
+    /**
+     * Display identity of an album group derived from its key, mirroring
+     * [CacheChangeKeys.extractAlbumKey]. The unknown-album group has an empty name
+     * (the UI renders the localized "Unknown album") and no album artist.
+     */
+    private fun albumIdentity(key: String, files: List<AudioFile>): Pair<String, String?> {
+        val first = files.firstOrNull()
+        val albumArtist = first?.metadata?.albumArtist?.takeIf { it.isNotBlank() }
+        return when {
+            key == CacheChangeKeys.UNKNOWN_ALBUM_KEY -> "" to null
+            key.startsWith("id:") ->
+                (first?.metadata?.album ?: key.removePrefix("id:")) to albumArtist
+            else -> (key.removePrefix("str:").split("|").firstOrNull() ?: "") to albumArtist
+        }
+    }
+
+    /** Keep "Unknown album" after every named album in the pinyin-sorted list. */
+    private fun albumSortKey(name: String): String =
+        if (name.isEmpty()) UNKNOWN_ALBUM_SORT_KEY else SortUtil.toSortablePinyin(name)
 
     /**
      * Builds complete aggregates from audio files.
@@ -1015,31 +1080,20 @@ class AlbumArtistAggregator @Inject constructor(
         }
 
         val albumsMap = primaryGroups.map { (key, albumFiles) ->
-            val albumName: String
-            val albumArtist: String?
-
-            if (key?.startsWith("id:") == true) {
-                albumName = albumFiles.firstOrNull()?.metadata?.album
-                    ?: key.removePrefix("id:")
-                albumArtist = albumFiles.firstOrNull()?.metadata?.albumArtist
-            } else {
-                val parts = key?.removePrefix("str:")?.split("|") ?: listOf()
-                albumName = parts.firstOrNull() ?: ""
-                albumArtist = albumFiles.firstOrNull()?.metadata?.albumArtist?.takeIf { it.isNotBlank() }
-            }
-
+            val effectiveKey = key ?: CacheChangeKeys.UNKNOWN_ALBUM_KEY
+            val (albumName, albumArtist) = albumIdentity(effectiveKey, albumFiles)
             val coverFile = albumFiles.firstOrNull {
-                it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0
+                it.coverAlbumId != null
             } ?: albumFiles.firstOrNull()
             val albumYear = albumFiles.mapNotNull { extractAlbumYear(it) }.maxOrNull()
 
-            key!! to AlbumGroup(
+            effectiveKey to AlbumGroup(
                 name = albumName,
-                albumArtist = albumArtist?.takeIf { it.isNotBlank() },
+                albumArtist = albumArtist,
                 files = albumFiles.sortedBy { it.metadata.trackNumber }.toImmutableList(),
-                sortKey = SortUtil.toSortablePinyin(albumName),
+                sortKey = albumSortKey(albumName),
                 coverPath = coverFile?.path,
-                year = albumYear
+                year = albumYear.takeIf { albumName.isNotEmpty() }
             )
         }.toMap()
 
@@ -1116,7 +1170,7 @@ class AlbumArtistAggregator @Inject constructor(
             }
 
             val sortedForCover = artistFiles.sortedWith(
-                compareByDescending<AudioFile> { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+                compareByDescending<AudioFile> { it.coverAlbumId != null }
                     .thenBy { it.metadata.album }
             )
             val coverFile = sortedForCover.firstOrNull()

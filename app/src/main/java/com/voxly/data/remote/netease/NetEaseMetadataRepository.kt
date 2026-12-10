@@ -64,6 +64,9 @@ class NetEaseMetadataRepository @Inject constructor(
                     val result = searchNeteaseByArtistAlbum(artist, album, limit)
                     result
                         .onSuccess { releases ->
+                            if (releases.isEmpty()) {
+                                Timber.w("NetEase: 0 results for artist=$artist album=$album (HTTP 200, no error)")
+                            }
                             releases.forEach { release ->
                                 trySend(OnlineSourceResult.ReleaseResult(release, OnlineSource.NETEASE))
                             }
@@ -103,6 +106,9 @@ class NetEaseMetadataRepository @Inject constructor(
                     val result = searchByTrackBlocking(title, artist, limit)
                     result
                         .onSuccess { recordings ->
+                            if (recordings.isEmpty()) {
+                                Timber.w("NetEase: 0 results for title=$title artist=${artist ?: ""} (HTTP 200, no error)")
+                            }
                             recordings.forEach { recording ->
                                 trySend(OnlineSourceResult.RecordingResult(recording, OnlineSource.NETEASE))
                             }

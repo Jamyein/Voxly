@@ -265,28 +265,32 @@ object VoxlyStyles {
 
     /**
      * Floating bottom-bar capsule container (FloatingToolbarNavigationBar).
-     * Surface → styleable: background + shape + clip are now owned by the Style layer; the
-     * elevation drop shadow stays a platform `Modifier.shadow` (elevation shadows are
-     * behavior, not pure visuals). `tonalElevation` is dropped — surfaceContainerHigh
-     * already encodes the elevated-container role.
+     * Surface → styleable: background + shape + clip are owned by the Style layer. **No
+     * border**: the very light **ambient-only** elevation (a platform `Modifier.shadow` on the
+     * caller — elevation shadows are behavior, not pure visuals) carries the edge. `tonalElevation`
+     * is dropped — surfaceContainerHigh already encodes the elevated-container role.
      */
     val floatingToolbarBarStyle: Style = Style {
         shape(ExpressiveShapes.Circle)
         clip()
-        background(materialColorScheme.surfaceContainerHigh)
+        // Translucent surface + the draw-phase top highlight in the bar read as light glass;
+        // a real backdrop blur would cost a blur pass per frame, so we skip it here.
+        background(materialColorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
     }
 
     /**
-     * Single floating nav pill (FloatingNavBarItem). Resting state draws no container;
-     * the selected state fills a secondaryContainer capsule via the built-in `selected`
-     * StyleState. The pill's animated width stays a modifier (it depends on measured
-     * label text, and Styles' width animation is not verified on this version).
+     * Single floating nav item (FloatingNavBarItem). The selection capsule is drawn once by
+     * the bar's overlay, so this Style only provides `pressed` squash feedback (shallower than
+     * [pressFeedbackStyle]) with the scheme's fast-spatial spring. The item's animated width
+     * stays a modifier (it depends on the label width measured by the bar).
      */
     val floatingNavBarItemStyle: Style = Style {
         shape(ExpressiveShapes.ExtraLarge)
         contentPadding(horizontal = 16.dp, vertical = 4.dp)
-        selected {
-            background(materialColorScheme.secondaryContainer)
+        pressed {
+            animate(spec = voxlyMotion.fastSpatialSpec()) {
+                scale(0.98f)
+            }
         }
     }
 

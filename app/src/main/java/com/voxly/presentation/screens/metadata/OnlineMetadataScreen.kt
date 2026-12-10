@@ -5,15 +5,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -54,6 +51,7 @@ import com.voxly.presentation.components.SourceTag
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
+import com.voxly.presentation.components.searchResultsBottomPadding
 import com.voxly.presentation.theme.MaterialShapes
 import com.voxly.presentation.theme.emphasizedTitleMedium
 import androidx.compose.material3.toShape
@@ -74,28 +72,28 @@ fun OnlineMetadataScreen(
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val selectedRelease by viewModel.selectedRelease.collectAsStateWithLifecycle()
     val selectedReleaseCandidate by viewModel.selectedReleaseCandidate.collectAsStateWithLifecycle()
+    val isSelectingRelease by viewModel.isSelectingRelease.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle(initialValue = null)
-    val downloadedAlbumArt by viewModel.downloadedAlbumArt.collectAsStateWithLifecycle()
-    val isCoverArtTimeout by viewModel.isCoverArtTimeout.collectAsStateWithLifecycle()
 
-    // Auto-apply metadata when release or candidate is selected, and cover art is downloaded
-    // Wait for cover art to be downloaded before applying (if cover is available)
-    // If cover download times out, apply metadata without cover
-    // Note: This LaunchedEffect runs once per selection because selectedReleaseCandidate 
-    // changes only when user clicks a different item
-    LaunchedEffect(selectedRelease, selectedReleaseCandidate, downloadedAlbumArt, isCoverArtTimeout) {
+    // 每次进入页面都重搜：编辑页可能刚补完标题/艺术家，而 ViewModel 可能仍是上次的
+    // 实例（进入时搜索已不在 init 里，只在首次创建时执行）。
+    LaunchedEffect(filePath) {
+        viewModel.searchWithLatestMetadata()
+    }
+
+    // Auto-apply metadata as soon as the (2s-budgeted) details request finishes: the
+    // 3000x3000 cover keeps downloading in the background and is attached to the
+    // editor afterwards, so a slow image never holds the user on this screen.
+    LaunchedEffect(
+        selectedRelease,
+        selectedReleaseCandidate,
+        isSelectingRelease
+    ) {
         val release = selectedRelease
         val candidate = selectedReleaseCandidate
-        val albumArt = downloadedAlbumArt
-        val isTimeout = isCoverArtTimeout
-
-        // Apply when we have release details OR candidate selected
-        // If candidate has cover art URL, wait until it's downloaded OR timeout
-        val candidateHasCover = candidate?.coverArtUrl != null
-        val isCoverDownloaded = !candidateHasCover || albumArt != null || isTimeout
-        if ((release != null || candidate != null) && isCoverDownloaded) {
+        if ((release != null || candidate != null) && !isSelectingRelease) {
             viewModel.applyMetadata()?.let { metadata ->
                 Timber.d("OnlineMetadataScreen: auto applying metadata for ${metadata.title}, hasCover=${metadata.albumArt != null}")
                 onApplyMetadata(metadata)
@@ -133,7 +131,7 @@ fun OnlineMetadataScreen(
                 onBack = onNavigateBack,
                 actions = {
                     IconButton(
-                        onClick = { viewModel.autoSearch() },
+                        onClick = { viewModel.searchWithLatestMetadata() },
                         enabled = !isLoading
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Search Again")
@@ -142,13 +140,16 @@ fun OnlineMetadataScreen(
             )
         }
     ) { innerPadding ->
-        // Edge-to-edge convention: top inset only from the Scaffold; the bottom nav-bar
-        // space is reserved explicitly at the end of the column.
+        // Edge-to-edge convention: the Scaffold does not offset content, so the top-bar
+        // inset is applied here (flush with the bar — a decorative gap would render in the
+        // same background color and read as a thicker bar); the bottom nav-bar space rides
+        // in the list's contentPadding (single application, never parent padding) so the
+        // last card clears the gesture / 3-button nav area while content scrolls behind it.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
-                .padding(16.dp)
+                .padding(horizontal = 16.dp)
         ) {
             when (val state = uiState) {
                 is OnlineMetadataUiState.Searching -> LoadingBox()
@@ -158,7 +159,14 @@ fun OnlineMetadataScreen(
                         onSelect = { release ->
                             viewModel.selectRelease(release)
                         },
+                        contentPadding = searchResultsBottomPadding(),
                         modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                is OnlineMetadataUiState.MissingTitle -> {
+                    Text(
+                        text = stringResource(R.string.error_missing_title),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 is OnlineMetadataUiState.NoResults -> {
@@ -179,6 +187,7 @@ fun OnlineMetadataScreen(
                         onSelect = { release ->
                             viewModel.selectRelease(release)
                         },
+                        contentPadding = searchResultsBottomPadding(),
                         modifier = Modifier.weight(1f, fill = false)
                     )
                 }
@@ -188,14 +197,11 @@ fun OnlineMetadataScreen(
                         onSelect = { release ->
                             viewModel.selectRelease(release)
                         },
+                        contentPadding = searchResultsBottomPadding(),
                         modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }
-
-            // Trailing space equal to the navigation-bar inset so the last release card
-            // clears the gesture / 3-button nav area (edge-to-edge convention).
-            Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
     }
 }
@@ -205,6 +211,7 @@ fun OnlineMetadataScreen(
 private fun OnlineReleaseList(
     releases: List<OnlineRelease>,
     onSelect: (OnlineRelease) -> Unit,
+    contentPadding: PaddingValues,
     modifier: Modifier = Modifier
 ) {
     if (releases.isEmpty()) {
@@ -223,9 +230,9 @@ private fun OnlineReleaseList(
     } else {
         LazyColumn(
             modifier = modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = 16.dp)
+            contentPadding = contentPadding
         ) {
-            items(releases, key = { it.id }) { release ->
+            items(releases, key = { "${it.source.name}:${it.id}" }) { release ->
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -298,9 +305,11 @@ private fun ReleaseCover(
     coverArtUrl: String?,
     modifier: Modifier = Modifier
 ) {
+    // Thumbnails use a downscaled URL (≈300px); the saved cover keeps 3000x3000.
     NetworkCoverImage(
-        url = coverArtUrl,
+        url = com.voxly.presentation.ui.toThumbCoverUrl(coverArtUrl),
         contentDescription = "Album cover",
+        size = 140.dp,
         modifier = modifier.clip(MaterialShapes.Cookie9Sided.toShape())
     )
 }

@@ -58,6 +58,7 @@ import com.voxly.presentation.components.createAlbumArtistTextSharedElementKey
 import com.voxly.presentation.components.createArtistAvatarSharedElementKey
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
+import com.voxly.presentation.screens.album.albumDisplayName
 import com.voxly.presentation.screens.album.getAlbumDisplayYearString
 import com.voxly.presentation.theme.MaterialShapes
 import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
@@ -113,12 +114,12 @@ internal fun AlbumListItem(
                     .clip(MaterialTheme.shapes.small),
                 contentAlignment = Alignment.Center
             ) {
-                val coverFile = album.files.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+                val coverFile = album.files.firstOrNull { it.coverAlbumId != null }
                     ?: album.files.firstOrNull()
                 if (coverFile != null) {
                     AlbumArtImage(
                         filePath = coverFile.path,
-                        albumId = coverFile.mediaStoreAlbumId,
+                        albumId = coverFile.coverAlbumId,
                         contentDescription = null,
                         size = 48.dp,
                         modifier = Modifier.fillMaxSize()
@@ -130,7 +131,7 @@ internal fun AlbumListItem(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = album.name,
+                    text = albumDisplayName(album.name),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -161,7 +162,7 @@ internal fun AlbumGridItem(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val coverFile = remember(album) {
-        album.files.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+        album.files.firstOrNull { it.coverAlbumId != null }
             ?: album.files.firstOrNull()
     }
     val albumYear = remember(album) { getAlbumDisplayYearString(album) }
@@ -231,13 +232,16 @@ internal fun AlbumGridItem(
             if (coverFile != null) {
                 AlbumArtImage(
                     filePath = coverFile.path,
-                    albumId = coverFile.mediaStoreAlbumId,
+                    albumId = coverFile.coverAlbumId,
                     contentDescription = null,
                     // 与详情页一致的目标解码尺寸（单一共享常量）：同一缓存条目同时服务列表与详情，
                     // 详情页最终态原生分辨率、无上采样；列表端由 painter 缩放到瓦片尺寸。
                     size = AlbumCoverDecodeSize,
                     modifier = Modifier.fillMaxSize(),
-                    crossfade = false
+                    crossfade = false,
+                    onSuccess = { result ->
+                        CoverTransitionBridge.publishSource(coverFile.path, result.painter)
+                    }
                 )
                 // 封面连续性桥：pop 回网格时同步读详情页发布的 Painter（key = 瓦片自己的
                 // coverFile.path，NavKey 的 initialCoverPath 与之同源），盖住瓦片异步重加载的占位层。
@@ -271,7 +275,7 @@ internal fun AlbumGridItem(
                 .padding(horizontal = 8.dp, vertical = 8.dp)
         ) {
             Text(
-                text = album.name,
+                text = albumDisplayName(album.name),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

@@ -1,9 +1,22 @@
 package com.voxly.presentation.screens.album
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import com.voxly.R
 import com.voxly.core.util.SortUtil
 import com.voxly.data.local.AlbumSortOption
 import com.voxly.domain.model.AlbumGroup
+
+/**
+ * Localized display name for an album group.
+ *
+ * Groups without a real album tag carry an empty name (see CacheChangeKeys.UNKNOWN_ALBUM_KEY)
+ * so the label follows the current locale instead of freezing a translated string into the
+ * persisted aggregate snapshot.
+ */
+@Composable
+fun albumDisplayName(name: String): String =
+    if (name.isBlank()) stringResource(R.string.unknown_album) else name
 
 private val YEAR_REGEX = Regex("""\d{4}""")
 

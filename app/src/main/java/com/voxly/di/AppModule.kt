@@ -57,7 +57,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.Cache
-import okhttp3.CertificatePinner
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -154,12 +153,11 @@ object AppModule {
         val cacheDir = File(context.cacheDir, "http_cache")
         val cache = Cache(cacheDir, 50 * 1024 * 1024)
 
-        // Certificate pinner for enhanced security
-        val certificatePinner = CertificatePinnerConfig.createCertificatePinner()
-
+        // No certificate pinning: all sources are third-party public APIs, so we
+        // rely on the system trust store (updated via Play Services). Static pins
+        // broke silently on CA rotation (see lesson.md theme 16).
         return OkHttpClient.Builder()
             .cache(cache)
-            .certificatePinner(certificatePinner)
             .eventListenerFactory(OkHttpMetrics.Factory)
             .addInterceptor(userAgentInterceptor)
             .addInterceptor(cacheInterceptor)

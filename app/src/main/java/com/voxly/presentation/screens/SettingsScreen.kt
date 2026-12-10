@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalFlexBoxApi
 import androidx.compose.foundation.layout.FlexAlignItems
 import androidx.compose.foundation.layout.FlexBox
 import androidx.compose.foundation.layout.FlexDirection
@@ -94,7 +93,7 @@ import com.voxly.presentation.screens.settings.*
 private val HorizontalPadding = 16.dp
 private val SectionSpacing = 16.dp
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class, ExperimentalFlexBoxApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun <T> ConnectedIconButtonGroup(
     options: List<ConnectedIconOption<T>>,
@@ -372,12 +371,10 @@ fun SettingsScreen(
                 themeMode = uiState.themeMode,
                 dynamicColors = uiState.dynamicColors,
                 metadataEditorDynamicAlbumColor = uiState.metadataEditorDynamicAlbumColor,
-                floatingBottomNavEnabled = uiState.floatingBottomNavEnabled,
                 savedLanguageTag = effectiveLanguageTag,
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetDynamicColors = viewModel::setDynamicColors,
                 onSetMetadataEditorDynamicAlbumColor = viewModel::setMetadataEditorDynamicAlbumColor,
-                onSetFloatingBottomNavEnabled = viewModel::setFloatingBottomNavEnabled,
                 onSetLanguage = viewModel::setLanguage,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -472,12 +469,10 @@ private fun AppearanceSettingsSection(
     themeMode: String,
     dynamicColors: Boolean,
     metadataEditorDynamicAlbumColor: Boolean,
-    floatingBottomNavEnabled: Boolean,
     savedLanguageTag: String?,
     onSetThemeMode: (String) -> Unit,
     onSetDynamicColors: (Boolean) -> Unit,
     onSetMetadataEditorDynamicAlbumColor: (Boolean) -> Unit,
-    onSetFloatingBottomNavEnabled: (Boolean) -> Unit,
     onSetLanguage: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -506,7 +501,7 @@ private fun AppearanceSettingsSection(
             checked = dynamicColors,
             onCheckedChange = onSetDynamicColors,
             index = 0,
-            count = 4
+            count = 3
         )
 
         SettingsRow(
@@ -515,16 +510,7 @@ private fun AppearanceSettingsSection(
             checked = metadataEditorDynamicAlbumColor,
             onCheckedChange = onSetMetadataEditorDynamicAlbumColor,
             index = 1,
-            count = 4
-        )
-
-        SettingsRow(
-            title = stringResource(R.string.settings_floating_bottom_nav),
-            subtitle = stringResource(R.string.settings_floating_bottom_nav_subtitle),
-            checked = floatingBottomNavEnabled,
-            onCheckedChange = onSetFloatingBottomNavEnabled,
-            index = 2,
-            count = 4
+            count = 3
         )
 
         SettingsRow(
@@ -539,8 +525,8 @@ private fun AppearanceSettingsSection(
             selectedValue = currentLanguageOption.languageTag,
             onSelected = onSetLanguage,
             asDropdown = true,
-            index = 3,
-            count = 4
+            index = 2,
+            count = 3
         )
     }
 }
@@ -748,7 +734,7 @@ private fun AboutSettingsSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFlexBoxApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsInlineDialogs(
     showSeparatorDialog: Boolean,

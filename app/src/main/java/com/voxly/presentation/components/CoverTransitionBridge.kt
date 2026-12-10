@@ -4,22 +4,38 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.painter.Painter
 
 /**
- * 封面连续性桥：把元数据编辑器当前显示的封面 [Painter] 按文件路径发布，pop 时列表行同步读回
- * 同一张图——像素级一致、零异步、零重新解码、零 URI 对齐，消除共享过渡接管瞬间的
- * 占位层 / URI 不一致 / 上采样发虚闪烁（predictive-back 手势慢启动时最明显）。
+ * 封面连续性桥，按文件路径传递已解码的 [Painter]，两端各用一张表，互不覆盖：
+ * - [publishSource]/[takeSource]：源端（列表/网格）→ 目标端首帧，一次性消费。
+ * - [publish]/[coverByPath]：目标端 → 源端 pop 首帧，目标端离开组合时 [clear]。
  *
- * 生命周期：编辑器 AsyncImage `onSuccess` 时发布；编辑器离开组合（pop 完成后，行早已读走）
- * 时由 [clear] 清理，避免长持位图引用。
+ * 两端都复用对方已解码的同一张图，首帧像素级一致、零异步、零重新解码，
+ * 消除共享过渡接管瞬间的占位层 / URI 不一致 / 上采样发虚闪烁。
  */
 object CoverTransitionBridge {
+    /** 目标端封面，供源端 pop 时同步读回。 */
     val coverByPath: MutableMap<String, Painter> = mutableStateMapOf()
 
-    /** 编辑器封面加载完成后发布（无 filePath 时跳过）。 */
+    // 只在组合期一次性 take，无需状态订阅；LinkedHashMap 保证按加载顺序淘汰最旧的条目。
+    private val sourceByPath: MutableMap<String, Painter> = linkedMapOf()
+
+    /** 目标端封面加载完成后发布（无 filePath 时由调用方跳过）。 */
     fun publish(filePath: String, painter: Painter) {
         coverByPath[filePath] = painter
     }
 
-    /** 编辑器离开组合时清理。 */
+    /** 源端封面加载完成后发布，供目标端首帧取用。 */
+    fun publishSource(filePath: String, painter: Painter) {
+        sourceByPath[filePath] = painter
+        // 列表滚动会不断发布；只保留最近若干条，避免长期持有缩略图位图。
+        while (sourceByPath.size > 16) {
+            sourceByPath.remove(sourceByPath.keys.first())
+        }
+    }
+
+    /** 目标端首帧一次性取用，取走即清。 */
+    fun takeSource(filePath: String?): Painter? = filePath?.let { sourceByPath.remove(it) }
+
+    /** 目标端离开组合时清理。 */
     fun clear(filePath: String) {
         coverByPath.remove(filePath)
     }

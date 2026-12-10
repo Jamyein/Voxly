@@ -47,6 +47,24 @@ data class ReplayGainScanner(
     val filePaths: List<String>
 ) : NavKey
 
+/**
+ * Human-readable route name for crash/stall reports — "which screen was the app on".
+ * Keeps file-bearing routes short (file name only, not the full path).
+ */
+fun describeNavKey(key: NavKey): String = when (key) {
+    is DirectoryContent -> "DirectoryContent(${key.directoryName})"
+    is MetadataEditor -> "MetadataEditor(${key.filePath.substringAfterLast('/')})"
+    is OnlineMetadata -> "OnlineMetadata(${key.filePath.substringAfterLast('/')})"
+    is OnlineLyricsSearch -> "OnlineLyricsSearch(${key.filePath.substringAfterLast('/')})"
+    is OnlineCoverSearch -> "OnlineCoverSearch(${key.filePath.substringAfterLast('/')})"
+    is LyricsSelector -> "LyricsSelector(${key.filePath.substringAfterLast('/')})"
+    is LyricsPoster -> "LyricsPoster(${key.filePath.substringAfterLast('/')})"
+    is AlbumDetail -> "AlbumDetail(${key.albumName})"
+    is ArtistDetail -> "ArtistDetail(${key.artistName})"
+    is ReplayGainScanner -> "ReplayGainScanner"
+    else -> key::class.simpleName ?: key.toString()
+}
+
 @Serializable
 data class OnlineMetadata(
     val filePath: String

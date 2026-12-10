@@ -109,7 +109,7 @@ class AlbumDetailViewModel @AssistedInject constructor(
                 if (albumGroup != null) {
                     val firstFile = albumGroup.files.firstOrNull()
                     val resolvedUri = coverUriProvider.getCoverUri(
-                            albumId = firstFile?.mediaStoreAlbumId,
+                            albumId = firstFile?.coverAlbumId,
                             filePath = albumGroup.coverPath ?: firstFile?.path
                         )
 

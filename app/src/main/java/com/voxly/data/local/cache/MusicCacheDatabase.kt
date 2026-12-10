@@ -42,7 +42,10 @@ import javax.inject.Singleton
     // ASCII-only and silently returns nothing for CJK metadata, and it ignored
     // the library filters — lesson #36); the unified search filters the
     // already-materialized filtered library flow instead.
-    version = 18,
+    // v19: clears album values that were fabricated by MediaStore (the parent
+    // folder name is written when a file has no ALBUM tag). Those rows now render
+    // as "Unknown album" and are re-read from the file on the next refresh.
+    version = 19,
     exportSchema = false
 )
 /**
@@ -306,6 +309,43 @@ class MusicCacheDatabaseProvider @Inject constructor(
                         db.execSQL("DROP TABLE IF EXISTS `cached_audio_files_fts`")
                     }
                 })
+                // Migration from version 18 to 19: rows whose album equals the parent
+                // folder name may carry MediaStore's synthesized ALBUM (the scanner writes
+                // the folder name when a file has no tag). Mark them for a one-time re-read
+                // (fileLastModifiedAt = 0) instead of clearing the value: a file whose real
+                // tag happens to equal its folder name must keep it, and only reading the
+                // file can tell the two cases apart. [AudioFileScanner.reReadStaleMetadata]
+                // repairs the rows at the next app start.
+                .addMigrations(object : Migration(18, 19) {
+                    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        val markedPaths = ArrayList<String>()
+                        db.query(
+                            "SELECT path, album FROM cached_audio_files " +
+                                "WHERE album IS NOT NULL AND album != ''"
+                        ).use { cursor ->
+                            val pathIndex = cursor.getColumnIndexOrThrow("path")
+                            val albumIndex = cursor.getColumnIndexOrThrow("album")
+                            while (cursor.moveToNext()) {
+                                val path = cursor.getString(pathIndex) ?: continue
+                                val album = cursor.getString(albumIndex) ?: continue
+                                val folderName = path.trimEnd('/').substringAfterLast('/')
+                                if (folderName.isNotEmpty() && album == folderName) {
+                                    markedPaths.add(path)
+                                }
+                            }
+                        }
+                        markedPaths.chunked(500).forEach { chunk ->
+                            val placeholders = chunk.joinToString(",") { "?" }
+                            db.execSQL(
+                                "UPDATE cached_audio_files SET fileLastModifiedAt = 0 " +
+                                    "WHERE path IN ($placeholders)",
+                                chunk.toTypedArray()
+                            )
+                        }
+                        // Group content changes while the rows are repaired.
+                        db.execSQL("DELETE FROM aggregate_snapshot")
+                    }
+                })
 
             val newInstance = builder.build()
             prefs.edit().putInt(KEY_DATA_FORMAT_VERSION, CURRENT_DATA_FORMAT_VERSION).apply()
@@ -332,6 +372,6 @@ class MusicCacheDatabaseProvider @Inject constructor(
         private const val KEY_DATA_FORMAT_VERSION = "data_format_version"
         // MUST match the Room @Database(version = ...) annotation above.
         // Bump this whenever you add a new migration or change the version.
-        private const val CURRENT_DATA_FORMAT_VERSION = 18
+        private const val CURRENT_DATA_FORMAT_VERSION = 19
     }
 }

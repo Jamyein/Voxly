@@ -5,9 +5,12 @@ import com.voxly.data.remote.mapper.OnlineRecordingMapper
 import com.voxly.data.local.SettingsDataStore
 import com.voxly.data.remote.downloadImageBytes
 import com.voxly.domain.repository.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import retrofit2.Response
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,6 +34,71 @@ class ITunesRepository @Inject constructor(
     companion object {
         const val DEFAULT_LIMIT = 25
         const val MAX_LIMIT = 200
+
+        private const val CACHE_TTL_MS = 10 * 60 * 1000L
+        private const val CACHE_MAX_ENTRIES = 64
+        private const val RETRY_DELAY_MS = 800L
+        private const val RETRY_DELAY_FORBIDDEN_MS = 2_000L
+
+        /** Transient statuses worth one retry (rate limit, timeouts, server hiccups). */
+        private val RETRYABLE_STATUS = setOf(403, 408, 429, 500, 502, 503, 504)
+    }
+
+    private data class CacheEntry(val expiresAt: Long, val value: Any)
+
+    /**
+     * Small in-memory LRU for identical searches/details so a repeated query is
+     * instant and always returns the same rows (Apple itself is deterministic).
+     */
+    private val cache = object : LinkedHashMap<String, CacheEntry>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>): Boolean =
+            size > CACHE_MAX_ENTRIES
+    }
+
+    private fun <T> cacheGet(key: String): T? = synchronized(cache) {
+        val entry = cache[key] ?: return@synchronized null
+        if (entry.expiresAt < System.currentTimeMillis()) {
+            cache.remove(key)
+            return@synchronized null
+        }
+        @Suppress("UNCHECKED_CAST")
+        entry.value as T
+    }
+
+    private fun cachePut(key: String, value: Any) = synchronized(cache) {
+        cache[key] = CacheEntry(System.currentTimeMillis() + CACHE_TTL_MS, value)
+    }
+
+    /**
+     * Performs one request with a single retry for transient failures (network
+     * errors, rate limiting, 5xx). Cancellation always propagates immediately.
+     */
+    private suspend fun <T> requestWithRetry(block: suspend () -> Response<T>): Response<T> {
+        var lastFailure: Exception? = null
+        for (attempt in 0..1) {
+            try {
+                val response = block()
+                if (response.isSuccessful || response.code() !in RETRYABLE_STATUS) {
+                    return response
+                }
+                if (attempt == 1) return response
+                val waitMs = if (response.code() == 403 || response.code() == 429) {
+                    RETRY_DELAY_FORBIDDEN_MS
+                } else {
+                    RETRY_DELAY_MS
+                }
+                Timber.w("iTunes transient HTTP ${response.code()}, retrying in ${waitMs}ms")
+                delay(waitMs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastFailure = e
+                if (attempt == 1) break
+                Timber.w(e, "iTunes request failed, retrying once")
+                delay(RETRY_DELAY_MS)
+            }
+        }
+        throw lastFailure ?: IllegalStateException("iTunes request failed")
     }
 
     override suspend fun searchByArtistAlbum(
@@ -46,12 +114,16 @@ class ITunesRepository @Inject constructor(
                 }
             }
             val searchSettings = getSearchSettings()
+            val cacheKey = "album|$searchTerm|${searchSettings.countryCode}|${searchSettings.limit}"
+            cacheGet<List<OnlineRelease>>(cacheKey)?.let { return@withContext Result.success(it) }
 
-            val response = iTunesApi.searchAlbums(
-                term = searchTerm,
-                limit = searchSettings.limit,
-                country = searchSettings.countryCode
-            )
+            val response = requestWithRetry {
+                iTunesApi.searchAlbums(
+                    term = searchTerm,
+                    limit = searchSettings.limit,
+                    country = searchSettings.countryCode
+                )
+            }
 
             if (response.isSuccessful) {
                 val results = response.body()?.results ?: emptyList()
@@ -79,10 +151,13 @@ class ITunesRepository @Inject constructor(
                     }
                     .distinctBy { it.id } // Remove duplicates
 
+                cachePut(cacheKey, releases)
                 Result.success(releases)
             } else {
                 Result.failure(Exception("iTunes search failed: ${response.errorBody()?.string()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -96,12 +171,16 @@ class ITunesRepository @Inject constructor(
             // 统一查询格式：title artist (title在前，空格分隔)
             val searchTerm = SearchQueryBuilder.build(title, artist)
             val searchSettings = getSearchSettings()
+            val cacheKey = "track|$searchTerm|${searchSettings.countryCode}|${searchSettings.limit}"
+            cacheGet<List<OnlineRecording>>(cacheKey)?.let { return@withContext Result.success(it) }
 
-            val response = iTunesApi.searchSongs(
-                term = searchTerm,
-                limit = searchSettings.limit,
-                country = searchSettings.countryCode
-            )
+            val response = requestWithRetry {
+                iTunesApi.searchSongs(
+                    term = searchTerm,
+                    limit = searchSettings.limit,
+                    country = searchSettings.countryCode
+                )
+            }
 
             if (response.isSuccessful) {
                 val results = response.body()?.results ?: emptyList()
@@ -128,10 +207,13 @@ class ITunesRepository @Inject constructor(
                     }
                     .filter { it.id.isNotBlank() }
 
+                cachePut(cacheKey, recordings)
                 Result.success(recordings)
             } else {
                 Result.failure(Exception("iTunes track search failed: ${response.errorBody()?.string()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -143,48 +225,74 @@ class ITunesRepository @Inject constructor(
         try {
             Timber.d("ITunesRepository.getReleaseDetails: releaseId=$releaseId")
             val searchSettings = getSearchSettings()
-            Timber.d("ITunesRepository: countryCode=${searchSettings.countryCode}, limit=${searchSettings.limit}")
-            
-            // First lookup the album
-            val lookupResponse = iTunesApi.lookup(
-                id = releaseId.toLong(),
-                country = searchSettings.countryCode
-            )
-            
-            Timber.d("ITunesRepository.lookup: isSuccessful=${lookupResponse.isSuccessful}, resultCount=${lookupResponse.body()?.resultCount}")
-            
+            val cacheKey = "details|$releaseId|${searchSettings.countryCode}"
+            cacheGet<OnlineReleaseDetails>(cacheKey)?.let { return@withContext Result.success(it) }
+
+            // ONE request: `lookup` with entity=song returns the collection AND its tracks
+            // (Apple docs: "Look up an album ... including the tracks"). The old flow did a
+            // lookup + a full search sequentially, doubling the latency.
+            val lookupResponse = requestWithRetry {
+                iTunesApi.lookup(
+                    id = releaseId.toLongOrNull() ?: 0L,
+                    entity = ITunesEntity.MUSIC_TRACK.value,
+                    country = searchSettings.countryCode
+                )
+            }
+
             if (!lookupResponse.isSuccessful) {
                 return@withContext Result.failure(
                     Exception("Failed to lookup release: ${lookupResponse.errorBody()?.string()}")
                 )
             }
 
-            val albumResult = lookupResponse.body()?.results?.firstOrNull()
+            val lookupResults = lookupResponse.body()?.results.orEmpty()
+            val albumResult = lookupResults.firstOrNull { it.wrapperType == "collection" }
+                ?: lookupResults.firstOrNull()
                 ?: return@withContext Result.failure(Exception("Release not found in iTunes: results is empty"))
+            val collectionId = albumResult.collectionId?.toString() ?: releaseId
 
-            // Then search for tracks in this album
-            val tracksResponse = iTunesApi.search(
-                term = "${albumResult.artistName} ${albumResult.collectionName}",
-                entity = ITunesEntity.MUSIC_TRACK.value,
-                limit = MAX_LIMIT,
-                country = searchSettings.countryCode
-            )
+            val collectionTracks = lookupResults
+                .filter { it.wrapperType == "track" && it.collectionId?.toString() == collectionId }
+                .sortedBy { it.trackNumber ?: 0 }
+                .map { track ->
+                    OnlineTrack(
+                        number = track.trackNumber ?: 0,
+                        title = track.trackName ?: "Unknown Track",
+                        duration = track.getDurationSeconds(),
+                        artist = track.artistName,
+                        discNumber = track.discNumber
+                    )
+                }
 
-            val tracks = if (tracksResponse.isSuccessful) {
-                tracksResponse.body()?.results
-                    ?.filter { it.collectionId?.toString() == releaseId }
-                    ?.sortedBy { it.trackNumber ?: 0 }
-                    ?.map { track ->
-                        OnlineTrack(
-                            number = track.trackNumber ?: 0,
-                            title = track.trackName ?: "Unknown Track",
-                            duration = track.getDurationSeconds(),
-                            artist = track.artistName,
-                            discNumber = track.discNumber
-                        )
-                    } ?: emptyList()
+            val tracks = if (collectionTracks.isNotEmpty()) {
+                collectionTracks
             } else {
-                emptyList()
+                // Storefront returned no collection children (e.g. an id that is really a
+                // track id): fall back to one search, filtered to this collection.
+                val tracksResponse = requestWithRetry {
+                    iTunesApi.search(
+                        term = "${albumResult.artistName} ${albumResult.collectionName}",
+                        entity = ITunesEntity.MUSIC_TRACK.value,
+                        limit = MAX_LIMIT,
+                        country = searchSettings.countryCode
+                    )
+                }
+                if (tracksResponse.isSuccessful) {
+                    tracksResponse.body()?.results
+                        ?.filter { it.collectionId?.toString() == collectionId }
+                        ?.sortedBy { it.trackNumber ?: 0 }
+                        ?.map { track ->
+                            OnlineTrack(
+                                number = track.trackNumber ?: 0,
+                                title = track.trackName ?: "Unknown Track",
+                                duration = track.getDurationSeconds(),
+                                artist = track.artistName,
+                                discNumber = track.discNumber
+                            )
+                        } ?: emptyList()
+                } else {
+                    emptyList()
+                }
             }
 
             val details = OnlineReleaseDetails(
@@ -200,7 +308,10 @@ class ITunesRepository @Inject constructor(
                 albumArtist = albumResult.collectionArtistName ?: albumResult.artistName
             )
 
+            cachePut(cacheKey, details)
             Result.success(details)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -210,29 +321,40 @@ class ITunesRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             try {
                 val searchSettings = getSearchSettings()
-                // Get the album details to find the artwork URL
-                val lookupResponse = iTunesApi.lookup(
-                    id = releaseId.toLong(),
-                    country = searchSettings.countryCode
-                )
-                
+                // One lookup (collection + children) to find the best artwork URL.
+                val lookupResponse = requestWithRetry {
+                    iTunesApi.lookup(
+                        id = releaseId.toLongOrNull() ?: 0L,
+                        entity = ITunesEntity.MUSIC_TRACK.value,
+                        country = searchSettings.countryCode
+                    )
+                }
+
                 if (!lookupResponse.isSuccessful) {
                     return@withContext Result.success(null)
                 }
 
-                val artworkUrl = lookupResponse.body()?.results?.firstOrNull()
+                val artworkUrl = lookupResponse.body()?.results
+                    ?.firstOrNull { it.wrapperType == "collection" || it.collectionId != null }
                     ?.getBestArtworkUrl()
-                    ?.let { getHighResArtworkUrl(it, 3000) } // Get higher resolution
+                    ?.let { getHighResArtworkUrl(it, 3000) } // Keep the 3000x3000 original
 
                 if (artworkUrl.isNullOrBlank()) {
                     return@withContext Result.success(null)
                 }
 
-                val bytes = downloadImageBytes(
-                    url = artworkUrl,
-                    userAgent = "MP3TagAndroid/1.0",
-                    referer = "https://music.apple.com"
-                )
+                // The 3000x3000 image is large; give it one retry.
+                var bytes: ByteArray? = null
+                for (attempt in 0..1) {
+                    bytes = runCatching {
+                        downloadImageBytes(
+                            url = artworkUrl,
+                            userAgent = "MP3TagAndroid/1.0",
+                            referer = "https://music.apple.com"
+                        )
+                    }.getOrNull()
+                    if (bytes != null) break
+                }
 
                 Result.success(bytes)
             } catch (e: Exception) {
@@ -270,6 +392,8 @@ class ITunesRepository @Inject constructor(
             } else {
                 Result.failure(Exception("Search failed: ${response.errorBody()?.string()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

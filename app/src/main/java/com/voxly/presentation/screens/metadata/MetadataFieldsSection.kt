@@ -5,13 +5,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.voxly.R
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.viewmodel.MetadataField
+
+/** 歌词输入框正在滚动时为 true，供外层悬浮工具栏忽略本次 nested scroll 事件。 */
+val LocalLyricsScrolling = compositionLocalOf { mutableStateOf(false) }
 
 /**
  * Generates a field label with modified indicator if the field is in the modified set.
@@ -306,6 +314,22 @@ private fun LyricsField(
     onLyricsChange: (String) -> Unit
 ) {
     var lyricsText by remember(metadata.lyrics) { mutableStateOf(metadata.lyrics ?: "") }
+    val lyricsScrolling = LocalLyricsScrolling.current
+
+    // 拖拽(UserInput)到极限后照常把剩余量交给外层页面；fling 每帧的 SideEffect 与尾部惯性则吞掉，避免页面被带跑
+    val consumeFling = remember(lyricsScrolling) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                lyricsScrolling.value = true
+                return if (source == NestedScrollSource.SideEffect) Offset(0f, available.y) else Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                lyricsScrolling.value = true
+                return available
+            }
+        }
+    }
 
     OutlinedTextField(
         value = lyricsText,
@@ -315,10 +339,10 @@ private fun LyricsField(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 140.dp),
+            .height(400.dp)
+            .nestedScroll(consumeFling),
         label = { Text(fieldLabel(MetadataField.LYRICS, R.string.edit_lyrics, modifiedFields)) },
         placeholder = { Text(stringResource(R.string.no_lyrics_added)) },
-        minLines = 6,
         shape = MaterialTheme.shapes.extraLarge
     )
 }

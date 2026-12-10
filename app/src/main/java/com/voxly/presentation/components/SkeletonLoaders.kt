@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,8 +27,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
@@ -35,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.toShape
 import com.voxly.presentation.theme.LocalReducedMotion
 import com.voxly.presentation.theme.MaterialShapes
+
+private const val ShimmerSweepWidth = 200f
 
 /**
  * Material Design 3 Skeleton Loader components.
@@ -74,17 +80,28 @@ fun ShimmerBox(
 
     val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
     val highlightColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    // Cache the gradient; the moving highlight is a draw-phase translate. Rebuilding the
+    // Brush/Offsets in composition each frame recomposed every shimmer in the list.
+    val shimmerBrush = remember(surfaceColor, highlightColor) {
+        Brush.linearGradient(
+            colors = listOf(surfaceColor, highlightColor, surfaceColor),
+            start = Offset.Zero,
+            end = Offset(ShimmerSweepWidth, 0f),
+        )
+    }
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                brush = Brush.linearGradient(
-                    colors = listOf(surfaceColor, highlightColor, surfaceColor),
-                    start = Offset(shimmerX, 0f),
-                    end = Offset(shimmerX + 200f, 0f)
-                )
-            )
+            .background(surfaceColor)
+            .drawBehind {
+                translate(left = shimmerX - ShimmerSweepWidth) {
+                    drawRect(
+                        brush = shimmerBrush,
+                        size = Size(ShimmerSweepWidth * 2, size.height),
+                    )
+                }
+            }
     )
 }
 

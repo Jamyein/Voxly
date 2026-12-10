@@ -1,10 +1,8 @@
 package com.voxly.presentation.screens.filebrowser
 
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -69,19 +67,21 @@ import com.voxly.presentation.components.InlineLibrarySearchOverlay
 import com.voxly.presentation.components.SortMenuButton
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyTopAppBar
+import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.adaptive.EmptyDetailPane
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import com.voxly.presentation.components.openMetadataFor
 import com.voxly.presentation.navigation.MetadataEditor
+import com.voxly.presentation.navigation.RootBackTarget
+import com.voxly.presentation.navigation.RootPageBackHandler
 import com.voxly.presentation.screens.metadata.AdaptiveMetadataEditorContainer
 import com.voxly.presentation.viewmodel.LibraryBatchViewModel
 import com.voxly.presentation.viewmodel.LibraryScanViewModel
 import com.voxly.presentation.viewmodel.LibrarySettingsViewModel
 import com.voxly.presentation.viewmodel.LibraryViewModel
 import com.voxly.presentation.viewmodel.MetadataEditorViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -165,29 +165,26 @@ fun DirectoryContentAdaptiveScreen(
         }
     }
 
-    val detailPaneState = remember { SeekableTransitionState(initialState = false) }
-
-    PredictiveBackHandler(enabled = isSelectionMode || canCloseDetailPane) { progress ->
-        try {
-            progress.collect { backEvent ->
-                detailPaneState.seekTo(fraction = backEvent.progress)
-            }
-            when {
-                isSelectionMode -> {
-                    detailPaneState.animateTo(targetState = true)
-                    viewModel.clearSelection()
-                }
-                canCloseDetailPane -> {
-                    detailPaneState.animateTo(targetState = true)
+    RootPageBackHandler(
+        targets = listOf(
+            // Selection mode sits above the pane: back exits selection without moving the pane.
+            RootBackTarget(
+                isActive = isSelectionMode,
+                onBack = { viewModel.clearSelection() },
+            ),
+            RootBackTarget(
+                isActive = canCloseDetailPane,
+                onProgress = { navigator.seekBack(fraction = it) },
+                onCancel = { navigator.seekBack(fraction = 0f) },
+                onBack = {
                     coroutineScope.launch {
+                        fileSwitchCounter++
                         navigator.navigateBack()
                     }
-                }
-            }
-        } catch (e: CancellationException) {
-            detailPaneState.snapTo(targetState = false)
-        }
-    }
+                },
+            ),
+        )
+    )
 
     val floatingToolbarScrollBehavior = FloatingToolbarDefaults.exitAlwaysScrollBehavior(
         exitDirection = FloatingToolbarExitDirection.Bottom
@@ -375,12 +372,6 @@ private fun DirectoryListPane(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val selectedFiles = selectedFilesState.value
-
-    // Force the top bar fully expanded while the search panel is open, so the
-    // panel position under it never jumps when the bar was previously collapsed.
-    LaunchedEffect(searchActive) {
-        if (searchActive) scrollBehavior.state.heightOffset = 0f
-    }
 
     Column(modifier = modifier) {
         DirectoryListTopAppBar(
@@ -606,6 +597,7 @@ private fun DirectoryListBody(
             SmallFloatingActionButton(
                 onClick = {
                     coroutineScope.launch {
+                        launch { scrollBehavior?.animateExpand() }
                         listState.animateScrollToItem(0)
                     }
                 },

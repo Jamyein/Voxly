@@ -53,6 +53,9 @@ class ItunesMetadataRepository @Inject constructor(
                     result
                         .map { applyLimit(it, limit) }
                         .onSuccess { releases ->
+                            if (releases.isEmpty()) {
+                                Timber.w("iTunes: 0 results for artist=$artist album=$album (HTTP 200, no error)")
+                            }
                             releases.forEach { release ->
                                 trySend(OnlineSourceResult.ReleaseResult(release, OnlineSource.ITUNES))
                             }
@@ -94,6 +97,9 @@ class ItunesMetadataRepository @Inject constructor(
                     result
                         .map { applyLimit(it, limit) }
                         .onSuccess { recordings ->
+                            if (recordings.isEmpty()) {
+                                Timber.w("iTunes: 0 results for title=$title artist=${artist ?: ""} (HTTP 200, no error)")
+                            }
                             recordings.forEach { recording ->
                                 trySend(OnlineSourceResult.RecordingResult(recording, OnlineSource.ITUNES))
                             }

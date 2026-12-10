@@ -5,16 +5,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuBoxScope
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -24,7 +21,9 @@ import androidx.compose.material3.MenuDefaults
 
 /**
  * M3 Expressive styled sort dropdown menu with custom menu content.
- * Uses ExposedDropdownMenuBox for proper menu positioning.
+ * Uses a plain DropdownMenu so the anchor stays the single click handler: an
+ * ExposedDropdownMenuBox popup lets outside touches through (FLAG_NOT_TOUCH_MODAL),
+ * which dismisses the menu and re-triggers the anchor in the same tap, so it reopens.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,26 +31,21 @@ fun SortDropdownMenu(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    anchor: @Composable ExposedDropdownMenuBoxScope.() -> Unit,
+    anchor: @Composable () -> Unit,
     content: @Composable () -> Unit
 ) {
     Box(modifier = modifier) {
-        ExposedDropdownMenuBox(
+        anchor()
+        DropdownMenu(
             expanded = expanded,
-            onExpandedChange = onExpandedChange
+            onDismissRequest = { onExpandedChange(false) },
+            modifier = Modifier.widthIn(min = 220.dp),
+            shape = MaterialTheme.shapes.large,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp
         ) {
-            anchor()
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { onExpandedChange(false) },
-                modifier = Modifier.widthIn(min = 220.dp),
-                shape = MaterialTheme.shapes.large,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp
-            ) {
-                content()
-            }
+            content()
         }
     }
 }
@@ -73,11 +67,7 @@ fun <T> SortMenuButton(
         onExpandedChange = onExpandedChange,
         modifier = modifier,
         anchor = {
-            IconButton(
-                onClick = { onExpandedChange(!expanded) },
-                modifier = Modifier
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-            ) {
+            IconButton(onClick = { onExpandedChange(!expanded) }) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Sort,
                     contentDescription = contentDescription,
@@ -132,7 +122,7 @@ fun <T> SortMenuItem(
         colors = MenuDefaults.itemColors(
             textColor = MaterialTheme.colorScheme.onSurface,
             leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            trailingContentColor = MaterialTheme.colorScheme.primary
+            trailingIconColor = MaterialTheme.colorScheme.primary
         ),
         onClick = {
             onSortOptionChange(option)

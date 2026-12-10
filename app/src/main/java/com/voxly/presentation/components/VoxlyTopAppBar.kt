@@ -1,5 +1,6 @@
 package com.voxly.presentation.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -31,7 +32,7 @@ import com.voxly.R
  * the dynamic palette, so its top bar stays a bespoke implementation.
  */
 enum class TopBarTheme {
-    /** Library tabs: opaque surface that shifts to surfaceContainer once scrolled/collapsed. */
+    /** Library tabs: opaque surface that keeps the same color when scrolled/collapsed. */
     Library,
 
     /** Immersive detail pages: ALWAYS transparent (hero gradient shows through, no scrim). */
@@ -49,7 +50,8 @@ enum class TopBarTheme {
 fun topBarColors(theme: TopBarTheme): TopAppBarColors = when (theme) {
     TopBarTheme.Library -> TopAppBarDefaults.topAppBarColors(
         containerColor = MaterialTheme.colorScheme.surface,
-        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        // Keep the same container when collapsed so the bar doesn't shift tonal level.
+        scrolledContainerColor = MaterialTheme.colorScheme.surface,
         titleContentColor = MaterialTheme.colorScheme.onSurface
     )
     TopBarTheme.Immersive -> TopAppBarDefaults.topAppBarColors(
@@ -118,5 +120,16 @@ fun VoxlyTopAppBar(
             actions = actions,
             modifier = modifier
         )
+    }
+}
+
+/**
+ * Programmatic list scrolling does not dispatch nested-scroll events, so a collapsing bar
+ * stays collapsed after `animateScrollToItem`. Expand it alongside the list animation.
+ */
+suspend fun TopAppBarScrollBehavior.animateExpand() {
+    Animatable(state.heightOffset).animateTo(0f) {
+        state.heightOffset = value
+        state.contentOffset = value
     }
 }

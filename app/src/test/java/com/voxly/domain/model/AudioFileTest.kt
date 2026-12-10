@@ -65,6 +65,28 @@ class AudioFileTest {
         assertEquals("filename", metadata.getDisplayTitle("filename.mp3"))
     }
 
+    @Test
+    fun `coverAlbumId is only exposed for a real album tag`() {
+        val withAlbum = AudioFile(
+            path = "/test/file.mp3",
+            name = "file.mp3",
+            size = 0,
+            duration = 0,
+            format = AudioFormat.MP3,
+            bitrate = 0,
+            sampleRate = 0,
+            channels = 0,
+            mediaStoreAlbumId = 7L,
+            metadata = AudioMetadata(album = "Album")
+        )
+        assertEquals(7L, withAlbum.coverAlbumId ?: -1L)
+
+        // MediaStore-derived album (no real tag) must not provide album artwork.
+        assertNull(withAlbum.copy(metadata = AudioMetadata(album = null)).coverAlbumId)
+        assertNull(withAlbum.copy(metadata = AudioMetadata(album = "  ")).coverAlbumId)
+        assertNull(withAlbum.copy(mediaStoreAlbumId = 0L).coverAlbumId)
+    }
+
     private fun createAudioFile(
         duration: Long = 0,
         size: Long = 0

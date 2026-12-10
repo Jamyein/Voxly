@@ -338,6 +338,46 @@ class MediaStoreDataSource @Inject constructor(
     }
 
     /**
+     * Resolve MediaStore audio item ids to file paths in one query.
+     *
+     * Used by the change watcher to turn a ContentObserver item URI back into
+     * the single file that changed, so an in-place edit does not trigger a
+     * whole-library scan. Ids whose rows no longer exist (deletions) are absent
+     * from the result — callers must fall back to the incremental scan then,
+     * because deletions need the full purge path.
+     */
+    fun queryPathsForMediaIds(ids: Collection<Long>): Map<Long, String> {
+        if (ids.isEmpty()) return emptyMap()
+        val output = mutableMapOf<Long, String>()
+        // Stay well below SQLite's bind-variable limit.
+        ids.toList().chunked(500).forEach { chunk ->
+            val selection = "${MediaStore.Audio.Media._ID} IN (" +
+                chunk.joinToString(",") { "?" } + ")"
+            contentResolver.query(
+                AUDIO_URI,
+                arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.DISPLAY_NAME,
+                    MediaStore.Audio.Media.RELATIVE_PATH
+                ),
+                selection,
+                chunk.map { it.toString() }.toTypedArray(),
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val relativeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    val displayName = cursor.getString(nameCol) ?: continue
+                    val filePath = buildPathFromRelativePath(cursor.getString(relativeCol), displayName)
+                    output[cursor.getLong(idCol)] = filePath
+                }
+            }
+        }
+        return output
+    }
+
+    /**
      * Recursively scan directory for audio files not yet in MediaStore.
      */
     suspend fun scanDirectoryRecursive(directory: File): List<AudioFile> = withContext(Dispatchers.IO) {
@@ -347,7 +387,7 @@ class MediaStoreDataSource @Inject constructor(
     }
 
     /**
-     * Scan directory via SAF DocumentFile API when File.listFiles() returns empty.
+     * Scan directory via SAF when File.listFiles() returns empty.
      * Used as fallback for SAF-managed paths where MediaStore hasn't indexed new files yet.
      */
     suspend fun scanDirectoryViaSaf(directoryPath: String): List<AudioFile> = withContext(Dispatchers.IO) {
@@ -357,6 +397,18 @@ class MediaStoreDataSource @Inject constructor(
                 return@withContext emptyList()
             }
 
+        // Single-query path (one ContentResolver round-trip per directory).
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+        if (rootDocId != null) {
+            val entries = mutableListOf<Pair<String, Long>>()
+            if (collectSafFiles(treeUri, rootDocId, entries)) {
+                val result = entries.map { (path, _) -> createAudioFileFromPath(path) }
+                Timber.d(TAG, "SAF scan found ${result.size} audio files in $directoryPath")
+                return@withContext result
+            }
+        }
+
+        // Fallback: providers that reject the children query/projection.
         val documentFile = DocumentFile.fromTreeUri(context, treeUri)
             ?: run {
                 Timber.w(TAG, "Cannot create DocumentFile from TreeUri: $treeUri")
@@ -365,7 +417,7 @@ class MediaStoreDataSource @Inject constructor(
 
         val result = mutableListOf<AudioFile>()
         scanDocumentFilesRecursive(documentFile, result)
-        Timber.d(TAG, "SAF scan found ${result.size} audio files in $directoryPath")
+        Timber.d(TAG, "SAF scan found ${result.size} audio files in $directoryPath (DocumentFile fallback)")
         result
     }
 
@@ -384,6 +436,17 @@ class MediaStoreDataSource @Inject constructor(
                 return DirectoryFileListing(accessible = false, files = emptyList())
             }
 
+        // Single-query path (one ContentResolver round-trip per directory).
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+        if (rootDocId != null) {
+            val result = mutableListOf<Pair<String, Long>>()
+            if (collectSafFiles(treeUri, rootDocId, result)) {
+                Timber.d(TAG, "SAF query found ${result.size} audio files in $directoryPath")
+                return DirectoryFileListing(accessible = true, files = result)
+            }
+        }
+
+        // Fallback: providers that reject the children query/projection.
         val documentFile = DocumentFile.fromTreeUri(context, treeUri)
             ?: run {
                 Timber.w(TAG, "Cannot create DocumentFile from TreeUri: $treeUri")
@@ -394,6 +457,137 @@ class MediaStoreDataSource @Inject constructor(
         val accessible = collectDocumentFilesViaSafRecursive(documentFile, result)
         Timber.d(TAG, "SAF query found ${result.size} audio files in $directoryPath")
         return DirectoryFileListing(accessible = accessible, files = result)
+    }
+
+    /**
+     * One child entry from a SAF directory listing.
+     */
+    private data class SafChild(
+        val docId: String,
+        val displayName: String?,
+        val mimeType: String?,
+        val lastModified: Long
+    ) {
+        val isDirectory: Boolean get() = mimeType == DocumentsContract.Document.MIME_TYPE_DIR
+    }
+
+    /**
+     * Enumerate one SAF directory in a SINGLE ContentResolver query.
+     *
+     * `DocumentFile.listFiles()` plus per-child `isDirectory`/`isFile`/`name`
+     * costs several binder round-trips per child (≈3-5 per file), which
+     * dominates a SAF-majority scan. The children projection returns everything
+     * needed for recursion in one row per child.
+     *
+     * Returns null when the provider rejects the query/projection — callers fall
+     * back to the DocumentFile walk.
+     */
+    private fun querySafChildren(treeUri: Uri, parentDocId: String): List<SafChild>? = runCatching {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val out = ArrayList<SafChild>()
+        contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val mtimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+            while (cursor.moveToNext()) {
+                val docId = cursor.getString(idIdx) ?: continue
+                out.add(
+                    SafChild(
+                        docId = docId,
+                        displayName = cursor.getString(nameIdx),
+                        mimeType = cursor.getString(mimeIdx),
+                        lastModified = if (mtimeIdx < 0 || cursor.isNull(mtimeIdx)) {
+                            -1L
+                        } else {
+                            cursor.getLong(mtimeIdx)
+                        }
+                    )
+                )
+            }
+        }
+        out
+    }.getOrNull()
+
+    /**
+     * Count files below a SAF tree using the single-query enumeration.
+     *
+     * Used by the SAF change watcher (file-count heuristic): the previous
+     * recursive `DocumentFile.listFiles()` walk cost several binder
+     * round-trips per child; this is one query per directory.
+     *
+     * Returns null when the tree cannot be enumerated so the caller can fall
+     * back to the DocumentFile walk (or skip this round).
+     */
+    fun countSafTreeFiles(treeUri: Uri): Int? {
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return null
+        return countSafChildren(treeUri, rootDocId)
+    }
+
+    private fun countSafChildren(treeUri: Uri, parentDocId: String): Int? {
+        val children = querySafChildren(treeUri, parentDocId) ?: return null
+        var count = 0
+        children.forEach { child ->
+            if (child.isDirectory) {
+                // A partially enumerable tree yields a smaller count → the
+                // watcher treats it as changed and refreshes (conservative).
+                count += countSafChildren(treeUri, child.docId) ?: 0
+            } else {
+                count++
+            }
+        }
+        return count
+    }
+
+    /**
+     * Collect audio (path, mtime) pairs below [parentDocId] using the
+     * single-query enumeration. Returns false when any directory could not be
+     * listed (callers must treat the result as partial).
+     */
+    private fun collectSafFiles(
+        treeUri: Uri,
+        parentDocId: String,
+        output: MutableList<Pair<String, Long>>
+    ): Boolean {
+        val children = querySafChildren(treeUri, parentDocId) ?: return false
+        var accessible = true
+        children.forEach { child ->
+            runCatching {
+                if (child.isDirectory) {
+                    if (!collectSafFiles(treeUri, child.docId, output)) accessible = false
+                } else {
+                    val name = child.displayName
+                    if (name != null && name.substringAfterLast('.', "").lowercase() in AUDIO_EXTENSIONS) {
+                        val path = pathFromDocumentId(child.docId)
+                        if (path != null) {
+                            // Keep the File-based mtime: the cache stores
+                            // File.lastModified(), while COLUMN_LAST_MODIFIED can
+                            // differ in precision/rounding and would force a
+                            // TagLib re-read on every launch (lesson #26).
+                            val mtime = File(path).lastModified().takeIf { it > 0L }
+                                ?: child.lastModified
+                            output.add(path to mtime)
+                        }
+                    }
+                }
+            }.onFailure {
+                Timber.w(TAG, "SAF child access failed: ${child.docId}", it)
+                accessible = false
+            }
+        }
+        return accessible
     }
 
     private fun collectDocumentFilesViaSafRecursive(
@@ -451,13 +645,16 @@ class MediaStoreDataSource @Inject constructor(
         }
     }
 
-    private fun getPathFromDocumentUri(docUri: Uri): String? {
-        val docId = DocumentsContract.getDocumentId(docUri)
+    private fun getPathFromDocumentUri(docUri: Uri): String? =
+        runCatching { pathFromDocumentId(DocumentsContract.getDocumentId(docUri)) }.getOrNull()
+
+    private fun pathFromDocumentId(docId: String): String? {
         if (docId.startsWith("raw:")) {
             return docId.removePrefix("raw:")
         }
         val parts = docId.split(":", limit = 2)
         val volume = parts.firstOrNull().orEmpty()
+        if (volume.isEmpty()) return null
         val relativePath = parts.getOrNull(1)?.trim('/').orEmpty()
         return when {
             volume.equals("primary", ignoreCase = true) -> "/storage/emulated/0/$relativePath"
@@ -796,7 +993,10 @@ class MediaStoreDataSource @Inject constructor(
             val metadata = com.voxly.domain.model.AudioMetadata(
                 title = cursor.getString(columns.title)?.takeIf { it.isNotBlank() },
                 artist = cursor.getString(columns.artist)?.takeIf { it.isNotBlank() },
-                album = cursor.getString(columns.album)?.takeIf { it.isNotBlank() },
+                // Never seed the album from MediaStore: the scanner writes the parent
+                // folder name when the file has no ALBUM tag. It is filled from the
+                // file's own tags by the enrichment pass instead.
+                album = null,
                 year = if (yearInt > 0) yearInt.toString() else null,
                 trackNumber = trackNum,
                 totalTracks = totalTracks,

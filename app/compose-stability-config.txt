@@ -9,3 +9,6 @@ com.voxly.domain.model.**
 // UI state classes
 com.voxly.presentation.viewmodel.**
 com.voxly.presentation.screens.settings.**
+
+// Lyrics poster immutable config / render inputs
+com.voxly.presentation.components.lyricsposter.**

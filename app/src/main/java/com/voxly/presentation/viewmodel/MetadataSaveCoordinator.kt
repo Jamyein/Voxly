@@ -1,10 +1,9 @@
 package com.voxly.presentation.viewmodel
 
+import com.voxly.core.util.PerfLog
 import com.voxly.core.util.formatGainDb
-import com.voxly.data.local.AudioFileScanner
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.cover.CoverUriProvider
-import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.domain.model.ReplayGainInfo
 import com.voxly.domain.repository.ReplayGainRepository
@@ -34,7 +33,6 @@ class MetadataSaveCoordinator @Inject constructor(
     private val saveMetadataUseCase: SaveMetadataUseCase,
     private val replayGainRepository: ReplayGainRepository,
     private val musicLibraryCache: MusicLibraryCache,
-    private val audioFileScanner: AudioFileScanner,
     @Named("ApplicationScope") private val applicationScope: CoroutineScope
 ) {
     private val TAG = "MetadataSaveCoordinator"
@@ -44,10 +42,12 @@ class MetadataSaveCoordinator @Inject constructor(
         baseMetadata: AudioMetadata,
         originalMetadata: AudioMetadata?,
         pendingReplayGainInfo: ReplayGainInfo?,
-        currentSuccessAudioFile: AudioFile?,
     ): MetadataSaveCoordinatorResult {
+        val saveStart = PerfLog.now()
+        val rgStart = PerfLog.now()
         val preservedRg: ReplayGainInfo? = pendingReplayGainInfo
             ?: replayGainRepository.readReplayGain(filePath).getOrNull()
+        PerfLog.took("M3/save.readReplayGain", rgStart, "hasPending=${pendingReplayGainInfo != null}")
 
         val metadataToSave = if (preservedRg != null) {
             val rgCustomFields = buildMap {
@@ -68,6 +68,7 @@ class MetadataSaveCoordinator @Inject constructor(
 
         var finalResult: MetadataSaveCoordinatorResult? = null
 
+        val writeStart = PerfLog.now()
         saveMetadataUseCase(
             filePath = filePath,
             originalMetadata = originalMetadata ?: metadataToSave,
@@ -75,28 +76,22 @@ class MetadataSaveCoordinator @Inject constructor(
         ).collect { result ->
             finalResult = when (result) {
                 is SaveMetadataResult.Success -> {
-                    if (pendingReplayGainInfo != null) {
-                        val rgSuccess = replayGainRepository.saveReplayGain(filePath, pendingReplayGainInfo).isSuccess
-                        if (!rgSuccess) {
-                            Timber.w("Save replaygain failed file=$filePath", TAG)
-                        }
-                    }
-
+                    PerfLog.took(
+                        "M3/save.write",
+                        writeStart,
+                        "file=$filePath hasRg=${pendingReplayGainInfo != null}"
+                    )
+                    // RG fields are already part of the first write: metadataToSave
+                    // merged them into customFields and buildPropertiesMap now
+                    // persists all nine RG keys, so the old "read the whole file +
+                    // write it again" pass is gone (it doubled I/O on RG saves and
+                    // left the cached mtime behind the second write).
                     applicationScope.launch {
-                        // updateMetadata already synced the file to cache; mark the
-                        // user edit and invalidate only the affected covers.
+                        // updateMetadata already synced the cache row and queried the
+                        // new MediaStore album id (RepositoriesImpl.updateMetadata),
+                        // and it invalidated the old/new album-id covers there. A
+                        // second ContentResolver round-trip here was pure duplication.
                         musicLibraryCache.markFileAsEditedByUser(filePath)
-
-                        val correctAlbumId = audioFileScanner.queryMediaStoreAlbumId(filePath)
-                        val oldAlbumId = currentSuccessAudioFile?.mediaStoreAlbumId
-
-                        correctAlbumId?.let { albumId ->
-                            CoverUriProvider.invalidateAlbumId(albumId)
-                        }
-                        if (oldAlbumId != null && oldAlbumId != correctAlbumId) {
-                            CoverUriProvider.invalidateAlbumId(oldAlbumId)
-                        }
-
                         CoverUriProvider.invalidateFilePath(filePath)
                     }
 
@@ -122,6 +117,7 @@ class MetadataSaveCoordinator @Inject constructor(
             }
         }
 
+        PerfLog.took("M3/save.total", saveStart, "file=$filePath")
         return finalResult ?: MetadataSaveCoordinatorResult.Error("Save completed with no result")
     }
 }

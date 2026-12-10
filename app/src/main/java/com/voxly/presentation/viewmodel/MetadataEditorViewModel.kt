@@ -184,17 +184,37 @@ class MetadataEditorViewModel @AssistedInject constructor(
         initialValue = EditState()
     )
 
+    /** True once the user picked/rotated/removed a cover; late online covers must not override it. */
+    private var coverArtTouchedByUser = false
+
     init {
         // Initialize modified fields to empty - will be populated only by actual edits
         _modifiedFields.update { emptySet() }
         _hasUnsavedChanges.update { false }
-        
         loadAudioFile()
         viewModelScope.launch {
             pendingMetadataHolder.pending.collect { pendingMap ->
                 if (pendingMap.containsKey(filePath) && _editedMetadata.value != null) {
                     tryApplyPendingOnlineMetadata()
                 }
+            }
+        }
+        viewModelScope.launch {
+            pendingMetadataHolder.selections.collect { selectionMap ->
+                if (selectionMap.containsKey(filePath) && _editedMetadata.value != null) {
+                    tryApplyPendingOnlineSelection()
+                }
+            }
+        }
+        viewModelScope.launch {
+            // Online metadata is applied before its 3000x3000 cover finishes downloading;
+            // the pending-cover channel fills it in when it arrives. A cover that arrives
+            // before the metadata finished loading is drained right after loadAudioFile().
+            pendingMetadataHolder.lateCovers.collect { covers ->
+                if (_editedMetadata.value == null) return@collect
+                val bytes = covers[filePath] ?: return@collect
+                applyLateOnlineCover(bytes)
+                pendingMetadataHolder.consumeLateCover(filePath)
             }
         }
 
@@ -289,6 +309,45 @@ class MetadataEditorViewModel @AssistedInject constructor(
         }
     }
 
+    /**
+     * Commits text typed within the 300ms debounce window before metadata is replaced
+     * by a search result, otherwise [syncDebouncedTextFields] drops it.
+     */
+    private fun flushPendingTextFields() {
+        listOf(
+            MetadataField.TITLE to _titleTextFlow,
+            MetadataField.ARTIST to _artistTextFlow,
+            MetadataField.ALBUM to _albumTextFlow,
+            MetadataField.ALBUM_ARTIST to _albumArtistTextFlow,
+            MetadataField.YEAR to _yearTextFlow,
+            MetadataField.GENRE to _genreTextFlow,
+            MetadataField.COMPOSER to _composerTextFlow,
+            MetadataField.LYRICIST to _lyricistTextFlow,
+            MetadataField.COMMENT to _commentTextFlow,
+            MetadataField.LYRICS to _lyricsTextFlow
+        ).forEach { (field, flow) ->
+            flow.value?.let { updateMetadataField(field, it) }
+        }
+    }
+
+    /**
+     * Align pending text debounce state with metadata replaced by an external source.
+     * An edit emitted shortly before navigation must not land after online metadata
+     * and overwrite it with the previous field value.
+     */
+    private fun syncDebouncedTextFields(metadata: AudioMetadata) {
+        _titleTextFlow.value = metadata.title
+        _artistTextFlow.value = metadata.artist
+        _albumTextFlow.value = metadata.album
+        _albumArtistTextFlow.value = metadata.albumArtist
+        _yearTextFlow.value = metadata.year
+        _genreTextFlow.value = metadata.genre
+        _composerTextFlow.value = metadata.composer
+        _lyricistTextFlow.value = metadata.lyricist
+        _commentTextFlow.value = metadata.comment
+        _lyricsTextFlow.value = metadata.lyrics
+    }
+
 /**
      * Loads the audio file and its metadata.
      * Uses getAudioFile() to get complete audio info (bitrate, sampleRate, channels, duration)
@@ -305,8 +364,14 @@ class MetadataEditorViewModel @AssistedInject constructor(
                 val audioFileResult = audioRepository.getAudioFile(filePath)
 
                 audioFileResult.fold(
-                    onSuccess = { audioFile ->
-                        val metadata = audioFile.metadata
+                    onSuccess = { loaded ->
+                        // Editable values must be the file's own tags. MediaStore
+                        // synthesizes ALBUM from the parent folder name for untagged files,
+                        // and legacy cache rows may still carry that fabricated value.
+                        // The AudioFile shell (duration/bitrate/mediaStoreAlbumId) still
+                        // comes from the repository.
+                        val metadata = audioRepository.readTagMetadata(filePath) ?: loaded.metadata
+                        val audioFile = loaded.copy(metadata = metadata)
                         _editedMetadata.update { metadata }
                         _originalMetadata = metadata
 
@@ -325,6 +390,9 @@ class MetadataEditorViewModel @AssistedInject constructor(
                             )
                         }
 
+                        // A late online cover may have arrived while the file was loading.
+                        drainLateOnlineCover()
+
                         // Load cover art asynchronously — don't block UI
                         loadCoverArtAsync(filePath)
 
@@ -333,6 +401,7 @@ class MetadataEditorViewModel @AssistedInject constructor(
                         
                         // 检查并应用待处理的在线元数据
                         tryApplyPendingOnlineMetadata()
+                        tryApplyPendingOnlineSelection()
                     },
                     onFailure = { error ->
                         _uiState.update {
@@ -481,12 +550,40 @@ class MetadataEditorViewModel @AssistedInject constructor(
      * @param albumArtBytes The new album art bytes
      */
     fun updateAlbumArt(albumArtBytes: ByteArray?) {
+        coverArtTouchedByUser = true
         val currentMetadata = _editedMetadata.value ?: return
         val updatedMetadata = currentMetadata.copy(albumArt = albumArtBytes)
         setEditedMetadata(updatedMetadata)
 
         viewModelScope.launch(Dispatchers.Default) {
             val colors = albumArtBytes?.let { M3EColorExtractor.extractM3EColorsFromBytes(it, 200) }
+            _m3eColors.update { colors }
+            _isM3eColorsResolved.update { true }
+        }
+    }
+
+    /**
+     * Applies a cover that arrived BEFORE the file metadata finished loading.
+     */
+    private fun drainLateOnlineCover() {
+        val bytes = pendingMetadataHolder.lateCovers.value[filePath] ?: return
+        applyLateOnlineCover(bytes)
+        pendingMetadataHolder.consumeLateCover(filePath)
+    }
+
+    /**
+     * Applies a cover that finished downloading AFTER the online metadata was applied
+     * (the 3000x3000 download no longer blocks returning from the search screen).
+     * Skipped when the user already changed the cover in the meantime.
+     */
+    fun applyLateOnlineCover(albumArtBytes: ByteArray) {
+        if (coverArtTouchedByUser) return
+        val currentMetadata = _editedMetadata.value ?: return
+        if (currentMetadata.albumArt?.contentEquals(albumArtBytes) == true) return
+
+        setEditedMetadata(currentMetadata.copy(albumArt = albumArtBytes))
+        viewModelScope.launch(Dispatchers.Default) {
+            val colors = M3EColorExtractor.extractM3EColorsFromBytes(albumArtBytes, 200)
             _m3eColors.update { colors }
             _isM3eColorsResolved.update { true }
         }
@@ -644,7 +741,6 @@ class MetadataEditorViewModel @AssistedInject constructor(
                 baseMetadata = baseMetadata,
                 originalMetadata = _originalMetadata,
                 pendingReplayGainInfo = replayGainToSave,
-                currentSuccessAudioFile = currentSuccessState?.audioFile,
             )
 
             when (result) {
@@ -877,6 +973,7 @@ class MetadataEditorViewModel @AssistedInject constructor(
             val text = lyricsSearchHelper.getLyricsContent(result)
             if (text != null) {
                 updateMetadataField(MetadataField.LYRICS, text)
+                _lyricsTextFlow.value = text
             }
         }
     }
@@ -899,7 +996,14 @@ class MetadataEditorViewModel @AssistedInject constructor(
         applyOnlineMetadataInternal(pending)
     }
 
+    fun tryApplyPendingOnlineSelection() {
+        val selection = pendingMetadataHolder.consumeSelections(filePath) ?: return
+        selection.coverArt?.let(::applyOnlineCover)
+        selection.lyrics?.let(::applyOnlineLyrics)
+    }
+
     private fun applyOnlineMetadataInternal(metadata: AudioMetadata) {
+        flushPendingTextFields()
         val currentMetadata = _editedMetadata.value ?: run {
             Timber.w("applyOnlineMetadata: _editedMetadata is null, re-putting pending for later", "MetadataEditor")
             pendingMetadataHolder.put(filePath, metadata)
@@ -909,6 +1013,8 @@ class MetadataEditorViewModel @AssistedInject constructor(
         val result = applyOnlineMetadataUseCase(currentMetadata, metadata)
         val updatedMetadata = result.metadata
         val modifiedFieldNames = result.modifiedFields
+
+        syncDebouncedTextFields(updatedMetadata)
         
         Timber.d("applyOnlineMetadata: setting edited metadata, title=${updatedMetadata.title}, modifiedFields=$modifiedFieldNames", "MetadataEditor")
         

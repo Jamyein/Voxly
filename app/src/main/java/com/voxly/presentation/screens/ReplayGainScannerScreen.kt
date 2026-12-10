@@ -302,11 +302,12 @@ private fun ConfigurationContent(
                     color = MaterialTheme.colorScheme.primary
                 )
 
+                val sliderState = remember {
+                    SliderState(value = targetLoudness, steps = 10, trackRange = -24f..-14f)
+                }
                 Slider(
-                    value = targetLoudness,
+                    state = sliderState,
                     onValueChange = onTargetLoudnessChange,
-                    valueRange = -24f..-14f,
-                    steps = 10,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
 
@@ -469,11 +470,12 @@ private fun ScanSettingsSheet(
             color = MaterialTheme.colorScheme.primary
         )
 
+        val sliderState = remember {
+            SliderState(value = targetLoudness, steps = 10, trackRange = -24f..-14f)
+        }
         Slider(
-            value = targetLoudness,
-            onValueChange = onTargetLoudnessChange,
-            valueRange = -24f..-14f,
-            steps = 10
+            state = sliderState,
+            onValueChange = onTargetLoudnessChange
         )
 
         Spacer(modifier = Modifier.height(16.dp))

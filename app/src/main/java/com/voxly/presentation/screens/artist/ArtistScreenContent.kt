@@ -54,6 +54,7 @@ import com.voxly.presentation.components.LocalBottomBarVisibilityController
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
+import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.components.chainNestedScrollConnections
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
@@ -84,12 +85,6 @@ internal fun ArtistScreenContent(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val gridState = rememberLazyGridState()
     val snackbarHostState = remember { SnackbarHostState() }
-
-    // Force the top bar fully expanded while the search panel is open, so the
-    // panel position under it never jumps when the bar was previously collapsed.
-    LaunchedEffect(searchActive) {
-        if (searchActive) scrollBehavior.state.heightOffset = 0f
-    }
 
     // Get the bottom-bar visibility controller (provided by the host Scaffold via
     // ProvideBottomBarVisibilityController). Chained on the Scaffold modifier below so the
@@ -131,6 +126,7 @@ internal fun ArtistScreenContent(
                             .pointerInput(Unit) {
                                 detectTapGestures(onDoubleTap = {
                                     coroutineScope.launch {
+                                        launch { scrollBehavior.animateExpand() }
                                         gridState.animateScrollToItem(0)
                                     }
                                 })
@@ -249,11 +245,7 @@ internal fun ArtistTabContent(
                         { if (targetArtist != null) onArtistClick(targetArtist) }
                     }
                     Box(
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = null,
-                            fadeOutSpec = null,
-                            placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                        )
+                        modifier = Modifier
                     ) {
                         ArtistGridItem(
                             artist = listItem,

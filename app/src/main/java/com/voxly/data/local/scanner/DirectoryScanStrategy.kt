@@ -1,5 +1,6 @@
 package com.voxly.data.local.scanner
 
+import com.voxly.core.util.PerfLog
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.domain.model.AudioFile
 import kotlinx.coroutines.Dispatchers
@@ -44,16 +45,19 @@ class DirectoryScanStrategy @Inject constructor(
         directoryPaths: List<String>
     ): List<AudioFile> = withContext(Dispatchers.IO) {
         Timber.tag("Voxly").i("DirectoryScanStrategy scanDirectoriesFull: dirs=${directoryPaths.size}")
+        val fullStart = PerfLog.now()
         directoryPaths.filter { kotlinx.coroutines.currentCoroutineContext().isActive }.flatMap { dir ->
             scanDirectoryInternal(dir)
         }.distinctBy { it.path }
             .sortedByDisplayTitle()
+            .also { PerfLog.took("M2/dir.full", fullStart, "dirs=${directoryPaths.size} files=${it.size}") }
     }
 
     private suspend fun scanDirectoriesIncremental(
         directoryPaths: List<String>
     ): List<AudioFile> = withContext(Dispatchers.IO) {
         Timber.tag("Voxly").i("DirectoryScanStrategy scanDirectoriesIncremental: dirs=${directoryPaths.size}")
+        val scanStart = PerfLog.now()
         val currentFiles = mutableListOf<Pair<String, Long>>()
         // Directories whose tree was actually enumerated. An inaccessible dir
         // (scoped-storage File-walk failure, missing SAF tree URI) contributes
@@ -101,9 +105,11 @@ class DirectoryScanStrategy @Inject constructor(
         }
 
         val currentPaths = currentFiles.map { it.first }.toSet()
+        PerfLog.took("M2/dir.enumerate", scanStart, "dirs=${directoryPaths.size} files=${currentFiles.size}")
         val pathsNeedingRescan = libraryCache.getFilesNeedingRescan(currentFiles, cachedPathsWithMtimes)
 
         Timber.i(TAG, "Directory incremental scan: ${pathsNeedingRescan.size} files need rescanning")
+        PerfLog.at("M2/dir.rescanDecide", "needRescan=${pathsNeedingRescan.size}")
 
         val cachedFiles = libraryCache.getCachedAudioFilesOnce()
         val cachedInDirs = cachedFiles.filter { cached ->
@@ -124,11 +130,13 @@ class DirectoryScanStrategy @Inject constructor(
         // A separate newFiles pass would re-read the same paths a second time
         // (R4 double-scan on first whitelist setup). One pass is complete:
         // every file on disk is either retained (cached & unchanged) or here.
+        val parseStart = PerfLog.now()
         val updatedFiles = if (pathsNeedingRescan.isNotEmpty()) {
             fileProcessor.scanFilesInParallel(pathsNeedingRescan)
         } else {
             emptyList()
         }
+        PerfLog.took("M2/dir.parse", parseStart, "files=${updatedFiles.size}")
 
         val deletedPaths = purgeablePaths.map { it.path }.filter { it !in currentPaths }
         if (deletedPaths.isNotEmpty()) {
@@ -141,9 +149,12 @@ class DirectoryScanStrategy @Inject constructor(
         // Only persist changed files. Retained (unchanged) files are already in
         // the DB; rewriting them would churn every FTS row via INSERT OR REPLACE.
         if (updatedFiles.isNotEmpty()) {
+            val writeStart = PerfLog.now()
             libraryCache.updateCache(updatedFiles)
+            PerfLog.took("M2/dir.write", writeStart, "files=${updatedFiles.size}")
         }
 
+        PerfLog.took("M2/dir.total", scanStart, "dirs=${directoryPaths.size} files=${allFiles.size}")
         allFiles.sortedByDisplayTitle()
     }
 

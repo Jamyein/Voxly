@@ -329,7 +329,7 @@ class TengxRepositoryImpl(
                     publicTime = item.optString("time_public") ?: "",
                     pic = aj.optString("pic")?.takeIf { it.isNotBlank() }
                         ?: amid.takeIf { it.isNotBlank() }?.let {
-                            "https://y.gtimg.cn/music/photo_new/T002R500x500M000${it}.jpg"
+                            "https://y.gtimg.cn/music/photo_new/T002R1500x1500M000${it}.jpg"
                         } ?: ""
                 )
             }

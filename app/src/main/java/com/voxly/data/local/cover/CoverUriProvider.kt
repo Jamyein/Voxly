@@ -22,26 +22,32 @@ class CoverUriProvider @Inject constructor(
     private val contentResolver: ContentResolver = context.contentResolver
     private val coverCacheDir = File(context.cacheDir, "covers").apply { mkdirs() }
 
+    /**
+     * Resolves the cover for a single file, closest source first:
+     *
+     * 1. A cover image in the file's own folder (`cover.jpg`, `folder.jpg`, ...)
+     * 2. MediaStore album artwork — only when [albumId] is a *real* album. Callers pass
+     *    [com.voxly.domain.model.AudioFile.coverAlbumId]: MediaStore synthesizes the album
+     *    from the folder name for untagged files, so its artwork can belong to unrelated songs.
+     * 3. The file's own embedded picture
+     */
     suspend fun getCoverUri(
         albumId: Long?,
         filePath: String? = null
     ): Uri? = withContext(Dispatchers.IO) {
+        if (!filePath.isNullOrBlank()) {
+            findFolderCoverCached(filePath)?.let { return@withContext it }
+        }
+
         if (albumId != null && albumId > 0) {
             val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
-            val exists = uriExistsCached(uri)
-            if (exists) {
+            if (uriExistsCached(uri)) {
                 return@withContext uri
             }
         }
 
         if (!filePath.isNullOrBlank()) {
-            // Check for folder cover first
-            val folderCover = findFolderCoverCached(filePath)
-            folderCover?.let { return@withContext it }
-            
-            // Fallback: extract embedded cover art from file
-            val embeddedCover = extractEmbeddedCoverArt(filePath)
-            embeddedCover?.let { return@withContext it }
+            extractEmbeddedCoverArt(filePath)?.let { return@withContext it }
         }
 
         return@withContext null

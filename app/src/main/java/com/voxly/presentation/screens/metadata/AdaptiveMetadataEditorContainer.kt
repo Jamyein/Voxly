@@ -21,8 +21,6 @@ fun AdaptiveMetadataEditorContainer(
     viewModel: MetadataEditorViewModel,
     coverTag: String? = null,
     sharedElementKey: String? = null,
-    pendingOnlineLyrics: String? = null,
-    onConsumePendingOnlineLyrics: () -> Unit = {},
     onNavigateBack: () -> Unit,
     onNavigateToOnlineMetadata: () -> Unit,
     onNavigateToOnlineLyricsSearch: () -> Unit,
@@ -41,8 +39,6 @@ fun AdaptiveMetadataEditorContainer(
         onNavigateToOnlineLyricsSearch = onNavigateToOnlineLyricsSearch,
         onNavigateToOnlineCoverSearch = onNavigateToOnlineCoverSearch,
         onNavigateToLyricsSelector = onNavigateToLyricsSelector,
-        pendingOnlineLyrics = pendingOnlineLyrics,
-        onConsumePendingOnlineLyrics = onConsumePendingOnlineLyrics,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope
     )

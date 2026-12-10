@@ -5,6 +5,8 @@
     <!-- Navigation -->
     <string name="nav_file_browser">音乐库</string>
     <string name="nav_albums">专辑</string>
+    <string name="nav_files">文件</string>
+    <string name="nav_artists">艺术家</string>
     <string name="nav_settings">设置</string>
 
     <!-- File Browser -->
@@ -82,6 +84,7 @@
     <string name="error_saving_file">保存文件出错</string>
     <string name="error_network">网络错误。请检查你的连接。</string>
     <string name="error_no_results">未找到结果</string>
+    <string name="error_missing_title">缺少标题</string>
     <string name="permission_required">需要权限</string>
     <string name="permission_storage_message">需要存储权限才能访问音频文件。</string>
     <string name="grant_permission">授予权限</string>
@@ -132,6 +135,7 @@
     <string name="replay_gain">ReplayGain</string>
     <string name="selected" tools:ignore="PrivateResource">已选</string>
     <string name="unknown_artist">未知艺术家</string>
+    <string name="unknown_album">未知专辑</string>
     <string name="unknown_album_artist">未知专辑艺术家</string>
 
     <!-- Batch Operations -->
@@ -280,8 +284,6 @@
     <string name="settings_dynamic_color_subtitle">使用来自壁纸的颜色（Android 12+）</string>
     <string name="settings_metadata_editor_dynamic_album_color">动态专辑颜色</string>
     <string name="settings_metadata_editor_dynamic_album_color_subtitle">在元数据编辑器中从专辑封面提取颜色</string>
-    <string name="settings_floating_bottom_nav">悬浮底栏</string>
-    <string name="settings_floating_bottom_nav_subtitle">将底部导航栏渲染为 M3E 浮动工具栏样式</string>
     <string name="settings_scan_quality_subtitle">质量越高，扫描越慢</string>
     <string name="settings_scan_mode">扫描模式</string>
     <string name="settings_scan_mode_subtitle">单轨、单专辑、多专辑</string>
@@ -410,6 +412,12 @@
     <string name="crash_page_restart">重启应用</string>
     <string name="crash_page_exit">退出</string>
     <string name="crash_page_no_report">没有可用的崩溃报告。</string>
+    <string name="crash_page_type_anr">ANR</string>
+    <string name="crash_page_type_java">崩溃</string>
+    <string name="crash_page_type_native">原生崩溃</string>
+    <string name="crash_page_report_time">崩溃时间：%1$s</string>
+    <string name="crash_page_report_size">%1$d KB</string>
+    <string name="crash_page_report_lines">%1$d 行</string>
 
     <!-- Dialogs -->
     <string name="dialog_close">关闭</string>
@@ -576,4 +584,31 @@
     <string name="today_prefix">今天</string>
     <string name="yesterday_prefix">昨天</string>
     <string name="list_separator">、</string>
+
+    <!-- 歌词海报 V2 -->
+    <string name="color_scheme">配色方案</string>
+    <string name="poster_v2_style">风格</string>
+    <string name="poster_v2_style_immersive">沉浸封面</string>
+    <string name="poster_v2_style_editorial">杂志编辑</string>
+    <string name="poster_v2_style_film">复古胶片</string>
+    <string name="poster_v2_ratio">画幅</string>
+    <string name="poster_v2_ratio_square">1:1</string>
+    <string name="poster_v2_ratio_4_5">4:5</string>
+    <string name="poster_v2_ratio_3_4">3:4</string>
+    <string name="poster_v2_background">背景</string>
+    <string name="poster_v2_bg_blur">封面模糊</string>
+    <string name="poster_v2_bg_gradient">封面渐变</string>
+    <string name="poster_v2_bg_solid">纯色</string>
+    <string name="poster_v2_solid_color">背景颜色</string>
+    <string name="poster_v2_scheme_hint">点击色卡一键套用配色</string>
+    <string name="poster_v2_more">更多</string>
+    <string name="poster_v2_decorations">自动装饰</string>
+    <string name="poster_v2_edit_lyrics">编辑歌词</string>
+    <string name="poster_v2_saved">已保存到相册</string>
+    <string name="poster_v2_save_failed">保存失败</string>
+    <string name="lyrics_poster_preview">歌词海报预览</string>
+    <string name="share_poster">分享海报</string>
+    <string name="album_layout_grid">网格</string>
+    <string name="album_layout_collection">唱片集</string>
+    <string name="album_layout_label">专辑布局</string>
 </resources>

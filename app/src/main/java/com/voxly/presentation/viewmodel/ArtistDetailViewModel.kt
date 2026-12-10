@@ -112,8 +112,8 @@ class ArtistDetailViewModel @AssistedInject constructor(
                     _files.update { scannerArtist.files }
                     _coverPath.update { scannerArtist.coverPath }
                     _coverAlbumId.update { scannerArtist.files.firstOrNull {
-                        it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0
-                    }?.mediaStoreAlbumId }
+                        it.coverAlbumId != null
+                    }?.coverAlbumId }
                     calculateStats(scannerArtist.files)
                     loadAlbumYears(scannerArtist.files)
                 } else {
@@ -136,8 +136,8 @@ class ArtistDetailViewModel @AssistedInject constructor(
         _files.update { files }
         _coverPath.update { coverPath }
         _coverAlbumId.update { files.firstOrNull {
-            it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0
-        }?.mediaStoreAlbumId }
+            it.coverAlbumId != null
+        }?.coverAlbumId }
         calculateStats(files)
         precomputeAlbumCovers(files)
         loadAlbumYears(files)

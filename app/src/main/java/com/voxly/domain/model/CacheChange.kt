@@ -30,6 +30,13 @@ sealed class CacheChange {
 
 @Immutable
 object CacheChangeKeys {
+    /**
+     * Album key for files without a real album tag. Every such file belongs to the
+     * single "Unknown album" group instead of falling back to MediaStore's
+     * folder-name-derived album.
+     */
+    const val UNKNOWN_ALBUM_KEY = "unknown"
+
     fun extractAlbumKey(file: AudioFile): String? {
         val effectiveAlbumId = file.mediaStoreAlbumId?.takeIf { it > 0 }
         val effectiveAlbumName = file.metadata.album?.takeIf { it.isNotBlank() }
@@ -37,9 +44,9 @@ object CacheChangeKeys {
             ?: file.metadata.artist?.takeIf { it.isNotBlank() }
 
         return when {
-            effectiveAlbumId != null && effectiveAlbumName != null -> "id:$effectiveAlbumId"
-            effectiveAlbumName != null -> "str:$effectiveAlbumName|${effectiveAlbumArtist.orEmpty()}"
-            else -> null
+            effectiveAlbumName == null -> UNKNOWN_ALBUM_KEY
+            effectiveAlbumId != null -> "id:$effectiveAlbumId"
+            else -> "str:$effectiveAlbumName|${effectiveAlbumArtist.orEmpty()}"
         }
     }
 

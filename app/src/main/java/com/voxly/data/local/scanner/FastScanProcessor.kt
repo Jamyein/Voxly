@@ -80,7 +80,10 @@ class FastScanProcessor @Inject constructor(
                                     metadata = audioFile.metadata.copy(
                                         title = lightweightResult?.metadata?.title ?: audioFile.metadata.title,
                                         artist = lightweightResult?.metadata?.artist ?: audioFile.metadata.artist,
-                                        album = lightweightResult?.metadata?.album ?: audioFile.metadata.album,
+                                        // Authoritative, including null: MediaStore's ALBUM is
+                                        // folder-name-derived for untagged files, so it must never
+                                        // become the album value.
+                                        album = lightweightResult?.metadata?.album,
                                         albumArtist = lightweightResult?.metadata?.albumArtist ?: audioFile.metadata.albumArtist,
                                         year = effectiveYear,
                                         genre = lightweightResult?.metadata?.genre ?: audioFile.metadata.genre,

@@ -34,6 +34,7 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ButtonGroupMenuState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,6 +83,7 @@ import com.voxly.presentation.theme.MaterialShapes
 import com.voxly.presentation.theme.VoxlyStyles
 import com.voxly.presentation.theme.emphasizedTitleMedium
 import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
+import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import kotlinx.coroutines.launch
 
@@ -529,7 +531,7 @@ private fun <T> SettingsDropdownTrailing(
                     colors = MenuDefaults.itemColors(
                         textColor = MaterialTheme.colorScheme.onSurface,
                         leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        trailingContentColor = MaterialTheme.colorScheme.primary
+                        trailingIconColor = MaterialTheme.colorScheme.primary
                     ),
                     onClick = {
                         onSelected(option.value)
@@ -584,6 +586,7 @@ private fun AudioFileRowCover(
                 .sharedElement(
                     coverSharedState,
                     animatedVisibilityScope = animatedVisibilityScope,
+                    boundsTransform = rememberSharedElementBoundsTransform(),
                     clipInOverlayDuringTransition = morphClip
                 )
         }
@@ -598,20 +601,25 @@ private fun AudioFileRowCover(
     ) {
         AlbumArtImage(
             filePath = audioFile.path,
-            albumId = audioFile.mediaStoreAlbumId,
+            albumId = audioFile.coverAlbumId,
             contentDescription = null,
             size = coverSize,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(roleAccentGradient(roleAccent.accent)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(appIconPainter(AppIcon.MusicNote), null, tint = roleAccent.onAccent, modifier = Modifier.size(IconSizeLarge))
+            modifier = Modifier.fillMaxSize(),
+            // 源端发布已解码 Painter，供编辑器首帧同步取用（enter 无闪烁）。
+            onSuccess = { result ->
+                CoverTransitionBridge.publishSource(audioFile.path, result.painter)
+            },
+            placeholder = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(roleAccentGradient(roleAccent.accent)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(appIconPainter(AppIcon.MusicNote), null, tint = roleAccent.onAccent, modifier = Modifier.size(IconSizeLarge))
+                }
             }
-        }
+        )
         // 封面连续性桥：pop 时读编辑器发布的那张 Painter（像素级同一、原生解码尺寸），盖住
         // 行侧异步重加载的占位层——overlay 首帧即编辑器封面，接管零闪烁。编辑器销毁后桥
         // 自动清空，回落常态渲染。

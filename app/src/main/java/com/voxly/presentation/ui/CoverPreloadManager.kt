@@ -107,7 +107,7 @@ class CoverPreloadManager @Inject constructor(
                 .filterNotNull()
                 .map { file ->
                     async(Dispatchers.IO) {
-                        coverUriProvider.getCoverUri(file.mediaStoreAlbumId, file.path)
+                        coverUriProvider.getCoverUri(file.coverAlbumId, file.path)
                     }
                 }
                 .awaitAll()
@@ -133,7 +133,7 @@ class CoverPreloadManager @Inject constructor(
 
     /** Best cover source for an album — mirrors AlbumScreenContent.coverFile(). */
     private fun coverFileOf(album: AlbumGroup): AudioFile? =
-        album.files.firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+        album.files.firstOrNull { it.coverAlbumId != null }
             ?: album.files.firstOrNull()
 
     private fun enqueue(uri: Uri, px: Int) {

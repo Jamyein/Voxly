@@ -27,6 +27,9 @@ class UiStateDataStore @Inject constructor(
         // Album screen sort option
         val ALBUM_SORT_OPTION = stringPreferencesKey("album_sort_option")
 
+        // Album screen layout mode
+        val ALBUM_LAYOUT_MODE = stringPreferencesKey("album_layout_mode")
+
         // File browser (All audios tab) sort option
         val FILE_BROWSER_SORT_OPTION = stringPreferencesKey("file_browser_sort_option")
 
@@ -50,6 +53,23 @@ class UiStateDataStore @Inject constructor(
     suspend fun setAlbumSortOption(option: String) {
         context.uiStateDataStore.edit { preferences ->
             preferences[ALBUM_SORT_OPTION] = option
+        }
+    }
+
+    /**
+     * Album screen layout mode flow
+     */
+    val albumLayoutMode: Flow<String> = context.uiStateDataStore.data
+        .map { preferences ->
+            preferences[ALBUM_LAYOUT_MODE] ?: AlbumLayoutMode.GRID.name
+        }
+
+    /**
+     * Save album screen layout mode
+     */
+    suspend fun setAlbumLayoutMode(mode: String) {
+        context.uiStateDataStore.edit { preferences ->
+            preferences[ALBUM_LAYOUT_MODE] = mode
         }
     }
 
@@ -99,6 +119,14 @@ enum class AlbumSortOption {
     NAME_ASC,
     TRACK_COUNT_DESC,
     YEAR_DESC
+}
+
+/**
+ * Album screen layout modes
+ */
+enum class AlbumLayoutMode {
+    GRID,
+    COLLECTION
 }
 
 /**

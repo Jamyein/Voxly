@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -28,7 +27,7 @@ import com.voxly.presentation.components.SourceTag
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
-import com.voxly.presentation.components.navBarsBottomInset
+import com.voxly.presentation.components.searchResultsBottomPadding
 import com.voxly.presentation.theme.MaterialShapes
 import com.voxly.presentation.theme.emphasizedTitleMedium
 import androidx.compose.material3.toShape
@@ -50,12 +49,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,7 +74,7 @@ fun OnlineCoverSearchScreen(
     filePath: String,
     viewModel: OnlineCoverSearchViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit,
-    onCoverSelected: (ByteArray) -> Unit
+    onCoverSelected: () -> Unit
 ) {
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle(initialValue = null)
@@ -89,8 +82,6 @@ fun OnlineCoverSearchScreen(
     val coverResults = searchProgress.results
     val searchTitle by viewModel.searchTitle.collectAsStateWithLifecycle()
     val searchArtist by viewModel.searchArtist.collectAsStateWithLifecycle()
-    var selectingCoverId by remember { mutableStateOf<String?>(null) }
-    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(filePath) {
         viewModel.search(filePath)
@@ -139,8 +130,30 @@ fun OnlineCoverSearchScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
-                .padding(16.dp)
+                .padding(horizontal = 16.dp)
         ) {
+                    AnimatedVisibility(
+                        visible = errorMessage != null,
+                        enter = ExpressiveAnimations.fadeEnter(),
+                        exit = ExpressiveAnimations.fadeExit()
+                    ) {
+                        errorMessage?.let { error ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                tonalElevation = 1.dp
+                            ) {
+                                Text(
+                                    text = error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+
                     AnimatedVisibility(
                         visible = isLoading && coverResults.isEmpty(),
                         enter = ExpressiveAnimations.fadeEnter(),
@@ -174,9 +187,7 @@ fun OnlineCoverSearchScreen(
                  ) {
              LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        bottom = 16.dp + navBarsBottomInset()
-                    )
+                    contentPadding = searchResultsBottomPadding()
                 ) {
                     items(
                         items = coverResults,
@@ -184,15 +195,9 @@ fun OnlineCoverSearchScreen(
                     ) { item ->
                         CoverResultItem(
                             item = item,
-                            isLoading = selectingCoverId == item.id,
                             onClick = {
-                                selectingCoverId = item.id
-                                coroutineScope.launch {
-                                    viewModel.getCoverBytes(item)?.let { bytes ->
-                                        onCoverSelected(bytes)
-                                    }
-                                    selectingCoverId = null
-                                }
+                                viewModel.selectCover(item)
+                                onCoverSelected()
                             }
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -207,7 +212,6 @@ fun OnlineCoverSearchScreen(
 @Composable
 private fun CoverResultItem(
     item: OnlineRecording,
-    isLoading: Boolean,
     onClick: () -> Unit
 ) {
     val containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -234,11 +238,6 @@ private fun CoverResultItem(
                     coverArtUrl = item.coverArtUrl,
                     modifier = Modifier.size(100.dp)
                 )
-                if (isLoading) {
-                    LoadingIndicator(
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
             }
             Spacer(modifier = Modifier.size(16.dp))
             Column(
@@ -267,9 +266,11 @@ private fun CoverThumbnail(
     coverArtUrl: String?,
     modifier: Modifier = Modifier
 ) {
+    // Downscaled thumbnail; the applied/saved cover keeps its original resolution.
     NetworkCoverImage(
-        url = coverArtUrl,
+        url = com.voxly.presentation.ui.toThumbCoverUrl(coverArtUrl),
         contentDescription = "Album cover",
+        size = 100.dp,
         modifier = modifier.clip(MaterialShapes.SoftBurst.toShape())
     )
 }

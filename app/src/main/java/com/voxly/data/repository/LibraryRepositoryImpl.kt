@@ -1,6 +1,7 @@
 package com.voxly.data.repository
 
 import com.voxly.core.util.Constants
+import com.voxly.core.util.PerfLog
 import com.voxly.data.local.AudioFileScanner
 import com.voxly.data.local.MediaStoreVersionCache
 import com.voxly.data.local.MusicLibraryCache
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.File
 import java.util.LinkedHashMap
@@ -176,7 +178,14 @@ class LibraryRepositoryImpl @Inject constructor(
         }
 
         scope.launch {
-            delay(300L)
+            // D10: let the first frame render from the cache before the cold-start
+            // incremental scan competes for disk/binder. The aggregator publishes
+            // libraryInitialized as soon as the cache is materialized (true even on
+            // an empty first install), so this waits for data readiness, not for
+            // the scan itself; the timeout keeps a stuck build from skipping the
+            // scan entirely.
+            withTimeoutOrNull(3_000L) { audioFileScanner.libraryInitialized.first { it } }
+            delay(500L)
             startWatchingSettings()
             checkDirectorySnapshotsOnStart()
         }
@@ -397,14 +406,17 @@ class LibraryRepositoryImpl @Inject constructor(
         if (strategy == RefreshStrategy.LAZY && scanJob?.isActive == true) return
         scanJob?.cancel()
         scanJob = scope.launch {
+            val loadStart = PerfLog.now()
             val forceRefresh = strategy == RefreshStrategy.FORCE
             val isIncremental = strategy != RefreshStrategy.FORCE
             val hasCacheNow = audioFileScanner.hasCachedData()
             Timber.tag("Voxly").i("DIAG loadAudioFiles strategy=$strategy hasCache=$hasCacheNow force=$forceRefresh")
+            PerfLog.at("M2/loadAudioFiles.start", "strategy=$strategy hasCache=$hasCacheNow")
             // LAZY + cached data = nothing to scan: the aggregator already
             // rendered the cache. Short-circuit BEFORE beginScan so the
             // skeleton / pull-to-refresh never flashes on cold start.
             if (strategy == RefreshStrategy.LAZY && hasCacheNow) {
+                PerfLog.at("M2/scan.skip.lazyCached")
                 _isInitialLoad.update { false }
                 return@launch
             }
@@ -419,6 +431,7 @@ class LibraryRepositoryImpl @Inject constructor(
             // changes, so a changed version always lets this pass.
             if (isIncremental && hasCacheNow && shouldSkipScanForUnchangedMediaStore()) {
                 Timber.tag("Voxly").i("DIAG MediaStore version unchanged, skipping cold-start/resume scan")
+                PerfLog.at("M2/scan.skip.versionUnchanged")
                 _isInitialLoad.update { false }
                 return@launch
             }
@@ -485,6 +498,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 val msg = e.message ?: "Unknown scan error"
                 libraryDataHolder.emitScanError(msg)
             } finally {
+                PerfLog.took("M2/loadAudioFiles", loadStart, "strategy=$strategy")
                 if (shouldShowRefresh) {
                     libraryDataHolder.endScan()
                 }
@@ -572,6 +586,20 @@ class LibraryRepositoryImpl @Inject constructor(
             // Get existing cached entity to preserve mediaStoreAlbumId/ArtistId and audio properties
             val existingEntity = musicLibraryCache.getCachedFileEntity(filePath)
 
+            // Cheap no-op guard: the cached row can only be stale when the file's
+            // mtime moved (every tag write updates it). Without this guard the
+            // MediaStore observer turns every save into a redundant TagLib
+            // re-parse of the file that was just written.
+            val fileMtime = File(filePath).lastModified()
+            if (existingEntity != null && fileMtime > 0L &&
+                existingEntity.fileLastModifiedAt == fileMtime
+            ) {
+                musicLibraryCache.getCachedFile(filePath)?.let { cached ->
+                    PerfLog.at("M4/syncFile.skipUnchanged", "file=$filePath")
+                    return Result.success(cached)
+                }
+            }
+
             // Re-scan the single file to get updated metadata
             val metadata = audioFileScanner.loadDetailedMetadata(filePath, includeAlbumArt = false)
                 ?: throw IllegalStateException("Failed to read metadata for: $filePath")
@@ -587,7 +615,8 @@ class LibraryRepositoryImpl @Inject constructor(
                 bitrate = audioInfo?.bitrate?.let { it / Constants.BPS_TO_KBPS } ?: existingEntity?.bitrate ?: 0,
                 sampleRate = audioInfo?.sampleRate ?: existingEntity?.sampleRate ?: 0,
                 channels = audioInfo?.channels ?: existingEntity?.channels ?: 0,
-                mediaStoreAlbumId = existingEntity?.albumId,
+                mediaStoreAlbumId = audioFileScanner.queryMediaStoreAlbumId(filePath)
+                    ?: existingEntity?.albumId,
                 mediaStoreArtistId = existingEntity?.artistId,
                 dateAdded = existingEntity?.dateAdded ?: System.currentTimeMillis() / 1000,
                 metadata = metadata

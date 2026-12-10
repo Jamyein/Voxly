@@ -502,15 +502,6 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * Set floating bottom navigation bar preference
-     */
-    fun setFloatingBottomNavEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsDataStore.setFloatingBottomNavEnabled(enabled)
-        }
-    }
-
-    /**
      * Combined UI state for the settings screen.
      * Replaces 32 individual collectAsState() calls with a single state holder.
      */
@@ -526,8 +517,7 @@ class SettingsViewModel @Inject constructor(
         settingsDataStore.replayGainTargetLoudness,
         settingsDataStore.scanMode,
         settingsDataStore.minDurationFilterEnabled,
-        settingsDataStore.lyricsTimestampFormatEnabled,
-        settingsDataStore.floatingBottomNavEnabled
+        settingsDataStore.lyricsTimestampFormatEnabled
     ) { values ->
         val metadataConfigs = (values[6] as SourceConfigurations).metadata
         SettingsUiState(
@@ -546,8 +536,7 @@ class SettingsViewModel @Inject constructor(
             replayGainTargetLoudness = values[8] as Float,
             scanMode = values[9] as String,
             minDurationFilterEnabled = values[10] as Boolean,
-            lyricsTimestampFormatEnabled = values[11] as Boolean,
-            floatingBottomNavEnabled = values[12] as Boolean
+            lyricsTimestampFormatEnabled = values[11] as Boolean
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STATE_FLOW_TIMEOUT_MS), SettingsUiState())
 }

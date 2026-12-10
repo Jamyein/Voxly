@@ -92,12 +92,16 @@ class AudioFileScanner @Inject constructor(
     private val globalScanStrategy: com.voxly.data.local.scanner.GlobalScanStrategy,
     private val incrementalScanStrategy: com.voxly.data.local.scanner.IncrementalScanStrategy,
     private val directoryScanStrategy: com.voxly.data.local.scanner.DirectoryScanStrategy,
+    private val fileProcessor: com.voxly.data.local.scanner.FileProcessor,
     // Synchronously-published whitelist selection (lesson #24) — the single
     // authority for directory-scoped display projections.
     private val whitelistRepository: WhitelistRepository
 ) {
     companion object {
         private const val TAG = "AudioFileScanner"
+
+        /** Files re-read per batch by [reReadStaleMetadata]. */
+        private const val STALE_REREAD_BATCH_SIZE = 200
 
         /** Collator for Chinese pinyin sorting */
         private val chineseCollator = SortUtil.chineseCollator
@@ -233,11 +237,11 @@ class AudioFileScanner @Inject constructor(
                         .filter { it.isNotBlank() }
                         .toSet()
                     val coverFile = groups.flatMap { it.files }
-                        .firstOrNull { it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0 }
+                        .firstOrNull { it.coverAlbumId != null }
                     ArtistListItemState(
                         name = name,
                         coverPath = first.coverPath,
-                        coverAlbumId = coverFile?.mediaStoreAlbumId,
+                        coverAlbumId = coverFile?.coverAlbumId,
                         albumCount = albumNames.size,
                         trackCount = groups.sumOf { it.files.size }
                     )
@@ -348,6 +352,40 @@ class AudioFileScanner @Inject constructor(
 
         Timber.tag("Voxly").i("AudioFileScanner scan completed: fileCount=${files.size} incremental=$incremental")
         files
+    }
+
+    private val staleReReadRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * One-time repair for rows marked by the v19 album migration (cached file mtime = 0):
+     * re-reads each file so a real ALBUM tag is restored, while albums that MediaStore
+     * fabricated from the folder name are corrected to null ("Unknown album").
+     *
+     * The marker is cleared by the cache write (the real mtime is persisted), so this
+     * naturally runs once per marked row. Safe to call repeatedly/concurrently.
+     */
+    suspend fun reReadStaleMetadata(): Int {
+        if (!staleReReadRunning.compareAndSet(false, true)) return 0
+        return try {
+            withContext(Dispatchers.IO) {
+                val paths = libraryCache.getPathsNeedingReRead()
+                if (paths.isEmpty()) return@withContext 0
+                var repaired = 0
+                paths.chunked(STALE_REREAD_BATCH_SIZE).forEach { chunk ->
+                    val files = fileProcessor.scanFilesInParallel(chunk)
+                    if (files.isNotEmpty()) {
+                        libraryCache.updateCache(files)
+                        repaired += files.size
+                    }
+                }
+                Timber.tag("Voxly").i(
+                    "reReadStaleMetadata: repaired=$repaired candidates=${paths.size}"
+                )
+                repaired
+            }
+        } finally {
+            staleReReadRunning.set(false)
+        }
     }
 
     /**

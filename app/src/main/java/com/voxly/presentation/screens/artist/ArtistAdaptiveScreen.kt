@@ -1,9 +1,7 @@
 package com.voxly.presentation.screens.artist
 
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,6 +29,8 @@ import com.voxly.presentation.components.openMetadataFor
 import com.voxly.presentation.navigation.AlbumDetail
 import com.voxly.presentation.navigation.ArtistDetail
 import com.voxly.presentation.navigation.MetadataEditor
+import com.voxly.presentation.navigation.RootBackTarget
+import com.voxly.presentation.navigation.RootPageBackHandler
 import com.voxly.presentation.screens.album.AlbumDetailScreen
 import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.screens.metadata.AdaptiveMetadataEditorContainer
@@ -38,7 +38,6 @@ import com.voxly.presentation.viewmodel.AlbumDetailViewModel
 import com.voxly.presentation.viewmodel.ArtistDetailViewModel
 import com.voxly.presentation.viewmodel.ArtistViewModel
 import com.voxly.presentation.viewmodel.MetadataEditorViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class, ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -77,29 +76,34 @@ fun ArtistAdaptiveScreen(
         }
     }
 
-    val detailPaneState = remember { SeekableTransitionState(initialState = false) }
-
-    PredictiveBackHandler(enabled = canCloseDetailPane || selectedAlbumNavKey != null) { progress ->
-        try {
-            progress.collect { backEvent ->
-                detailPaneState.seekTo(fraction = backEvent.progress)
-            }
-            when {
-                selectedAlbumNavKey != null -> {
-                    detailPaneState.animateTo(targetState = true)
-                    selectedAlbumNavKey = null
-                }
-                canCloseDetailPane -> {
-                    detailPaneState.animateTo(targetState = true)
-                    coroutineScope.launch {
-                        navigator.navigateBack()
-                    }
-                }
-            }
-        } catch (e: CancellationException) {
-            detailPaneState.snapTo(targetState = false)
-        }
+    val closeDetailPane: () -> Unit = {
+        selectedFileForEditing = null
+        selectedAlbumNavKey = null
+        coroutineScope.launch { navigator.navigateBack() }
     }
+
+    RootPageBackHandler(
+        targets = listOf(
+            // Pane-embedded levels first: back only clears them, the pane itself stays put.
+            RootBackTarget(
+                isActive = selectedFileForEditing != null,
+                onBack = {
+                    selectedFileForEditing = null
+                    fileSwitchCounter++
+                },
+            ),
+            RootBackTarget(
+                isActive = selectedAlbumNavKey != null,
+                onBack = { selectedAlbumNavKey = null },
+            ),
+            RootBackTarget(
+                isActive = canCloseDetailPane,
+                onProgress = { navigator.seekBack(fraction = it) },
+                onCancel = { navigator.seekBack(fraction = 0f) },
+                onBack = closeDetailPane,
+            ),
+        )
+    )
 
     val onArtistClick: (ArtistGroup) -> Unit = remember(isSinglePane, onNavigateToArtistDetail, coroutineScope) {
         { artist ->

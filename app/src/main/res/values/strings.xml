@@ -5,6 +5,8 @@
     <!-- Navigation -->
     <string name="nav_file_browser">Library</string>
     <string name="nav_albums">Albums</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_artists">Artists</string>
     <string name="nav_settings">Settings</string>
 
     <!-- File Browser -->
@@ -106,6 +108,7 @@
     <string name="error_saving_file">Error saving file</string>
     <string name="error_network">Network error. Please check your connection.</string>
     <string name="error_no_results">No results found</string>
+    <string name="error_missing_title">Missing title</string>
     <string name="search_query">Search query</string>
     <string name="permission_required">Permission Required</string>
     <string name="permission_storage_message">Storage permission is required to access audio files.</string>
@@ -208,7 +211,7 @@
     <string name="replay_gain">ReplayGain</string>
     <string name="selected">Selected</string>
     <string name="unknown_artist"></string>
-    <string name="unknown_album"></string>
+    <string name="unknown_album">Unknown Album</string>
     <string name="unknown_album_artist">Unknown Album Artist</string>
     <string name="album_cover">Album Cover</string>
     <string name="artist_cover">Artist</string>
@@ -364,8 +367,6 @@
     <string name="settings_dynamic_color_subtitle">Use colors from your wallpaper (Android 12+)</string>
     <string name="settings_metadata_editor_dynamic_album_color">Dynamic Album Color</string>
     <string name="settings_metadata_editor_dynamic_album_color_subtitle">Extract colors from album artwork in metadata editor</string>
-    <string name="settings_floating_bottom_nav">Floating Bottom Bar</string>
-    <string name="settings_floating_bottom_nav_subtitle">Render the bottom navigation bar as a floating M3E toolbar</string>
     <string name="settings_scan_quality_subtitle">Higher quality = slower scanning</string>
     <string name="settings_scan_mode">Scan Mode</string>
     <string name="settings_scan_mode_subtitle">Compatible with foobar2000: Track Only, Single Album, or Albums</string>
@@ -494,6 +495,12 @@
     <string name="crash_page_restart">Restart App</string>
     <string name="crash_page_exit">Exit</string>
     <string name="crash_page_no_report">No crash report available.</string>
+    <string name="crash_page_type_anr">ANR</string>
+    <string name="crash_page_type_java">CRASH</string>
+    <string name="crash_page_type_native">NATIVE</string>
+    <string name="crash_page_report_time">Crash time: %1$s</string>
+    <string name="crash_page_report_size">%1$d KB</string>
+    <string name="crash_page_report_lines">%1$d lines</string>
 
     <!-- Dialogs -->
     <string name="dialog_close">Close</string>
@@ -733,4 +740,28 @@
     <string name="today_prefix">Today %s</string>
     <string name="yesterday_prefix">Yesterday %s</string>
     <string name="list_separator">, </string>
+
+    <!-- Lyrics Poster V2 -->
+    <string name="poster_v2_style">Style</string>
+    <string name="poster_v2_style_immersive">Immersive</string>
+    <string name="poster_v2_style_editorial">Editorial</string>
+    <string name="poster_v2_style_film">Film</string>
+    <string name="poster_v2_ratio">Aspect ratio</string>
+    <string name="poster_v2_ratio_square">1:1</string>
+    <string name="poster_v2_ratio_4_5">4:5</string>
+    <string name="poster_v2_ratio_3_4">3:4</string>
+    <string name="poster_v2_background">Background</string>
+    <string name="poster_v2_bg_blur">Cover blur</string>
+    <string name="poster_v2_bg_gradient">Cover gradient</string>
+    <string name="poster_v2_bg_solid">Solid color</string>
+    <string name="poster_v2_solid_color">Background color</string>
+    <string name="poster_v2_scheme_hint">Tap a card to apply a palette</string>
+    <string name="poster_v2_more">More</string>
+    <string name="poster_v2_decorations">Auto decorations</string>
+    <string name="poster_v2_edit_lyrics">Edit lyrics</string>
+    <string name="poster_v2_saved">Saved to gallery</string>
+    <string name="poster_v2_save_failed">Save failed</string>
+    <string name="album_layout_grid">Grid</string>
+    <string name="album_layout_collection">Record shelf</string>
+    <string name="album_layout_label">Album layout</string>
 </resources>

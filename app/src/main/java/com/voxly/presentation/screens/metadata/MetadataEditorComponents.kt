@@ -148,131 +148,133 @@ fun ReplayGainSection(
                 enter = ExpressiveAnimations.sectionExpandEnter(),
                 exit = ExpressiveAnimations.sectionExpandExit()
             ) {
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Show error if present
-                error?.let { scanError ->
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.Error,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = scanError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                    }
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(modifier = Modifier.height(16.dp))
-                }
 
-                when {
-                    isScanning -> {
-                        // Scanning state
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                    // Show error if present
+                    error?.let { scanError ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            LoadingIndicator(
-                                modifier = Modifier.size(24.dp)
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.Error,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = scanError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+
+                    when {
+                        isScanning -> {
+                            // Scanning state
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LoadingIndicator(
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = stringResource(R.string.replay_gain_scanning),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                        replayGainInfo != null -> {
+                            // Display existing ReplayGain values
+                            ReplayGainRow(
+                                label = stringResource(R.string.replay_gain_track),
+                                value = replayGainInfo.getFormattedTrackGain()
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
+                            ReplayGainRow(
+                                label = stringResource(R.string.replay_gain_peak),
+                                value = replayGainInfo.getFormattedTrackPeak()
+                            )
+                            replayGainInfo.albumGain?.let { albumGain ->
+                                ReplayGainRow(
+                                    label = stringResource(R.string.replay_gain_album),
+                                    value = formatGainDb(albumGain)
+                                )
+                            }
+                            replayGainInfo.albumPeak?.let { albumPeak ->
+                                ReplayGainRow(
+                                    label = stringResource(R.string.replay_gain_album_peak),
+                                    value = String.format("%.4f", albumPeak)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // Action buttons
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onScan,
+                                    modifier = Modifier.weight(1f),
+                                    shape = MaterialTheme.shapes.extraLarge
+                                ) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = stringResource(R.string.cd_rescan_replay_gain)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(stringResource(R.string.replay_gain_rescan))
+                                }
+                                OutlinedButton(
+                                    onClick = onClear,
+                                    modifier = Modifier.weight(1f),
+                                    shape = MaterialTheme.shapes.extraLarge
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = stringResource(R.string.cd_clear_replay_gain)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(stringResource(R.string.replay_gain_clear))
+                                }
+                            }
+                        }
+                        else -> {
+                            // No ReplayGain info
                             Text(
-                                text = stringResource(R.string.replay_gain_scanning),
-                                style = MaterialTheme.typography.bodyMedium
+                                text = stringResource(R.string.replay_gain_no_info),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                    }
-                    replayGainInfo != null -> {
-                        // Display existing ReplayGain values
-                        ReplayGainRow(
-                            label = stringResource(R.string.replay_gain_track),
-                            value = replayGainInfo.getFormattedTrackGain()
-                        )
-                        ReplayGainRow(
-                            label = stringResource(R.string.replay_gain_peak),
-                            value = replayGainInfo.getFormattedTrackPeak()
-                        )
-                        replayGainInfo.albumGain?.let { albumGain ->
-                            ReplayGainRow(
-                                label = stringResource(R.string.replay_gain_album),
-                                value = formatGainDb(albumGain)
-                            )
-                        }
-                        replayGainInfo.albumPeak?.let { albumPeak ->
-                            ReplayGainRow(
-                                label = stringResource(R.string.replay_gain_album_peak),
-                                value = String.format("%.4f", albumPeak)
-                            )
-                        }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
-                        // Action buttons
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
+                            Button(
                                 onClick = onScan,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.extraLarge
                             ) {
                                 Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = stringResource(R.string.cd_rescan_replay_gain)
+                                    Icons.Default.Equalizer,
+                                    contentDescription = stringResource(R.string.cd_scan_replay_gain)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.replay_gain_rescan))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.replay_gain_scan))
                             }
-                            OutlinedButton(
-                                onClick = onClear,
-                                modifier = Modifier.weight(1f),
-                                shape = MaterialTheme.shapes.extraLarge
-                            ) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = stringResource(R.string.cd_clear_replay_gain)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.replay_gain_clear))
-                            }
-                        }
-                    }
-                    else -> {
-                        // No ReplayGain info
-                        Text(
-                            text = stringResource(R.string.replay_gain_no_info),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Button(
-                            onClick = onScan,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.extraLarge
-                        ) {
-                            Icon(
-                                Icons.Default.Equalizer,
-                                contentDescription = stringResource(R.string.cd_scan_replay_gain)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.replay_gain_scan))
                         }
                     }
                 }

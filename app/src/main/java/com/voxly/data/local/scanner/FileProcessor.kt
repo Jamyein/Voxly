@@ -1,6 +1,7 @@
 package com.voxly.data.local.scanner
 
 import com.voxly.core.util.Constants
+import com.voxly.core.util.PerfLog
 import com.voxly.data.local.metadata.lightweight.LightweightMetadataParser
 import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioFormat
@@ -79,10 +80,12 @@ class FileProcessor @Inject constructor(
         primary: AudioMetadata,
         fallback: AudioMetadata
     ): AudioMetadata {
+        // `album` is intentionally NOT taken from the fallback: MediaStore synthesizes
+        // ALBUM from the parent folder name for untagged files, so merging it would
+        // turn a folder name into an editable/write-back tag value.
         return primary.copy(
             title = primary.title.takeIf { !it.isNullOrBlank() } ?: fallback.title,
             artist = primary.artist.takeIf { !it.isNullOrBlank() } ?: fallback.artist,
-            album = primary.album.takeIf { !it.isNullOrBlank() } ?: fallback.album,
             albumArtist = primary.albumArtist?.takeIf { it.isNotBlank() } ?: fallback.albumArtist?.takeIf { it.isNotBlank() },
             year = primary.year.takeIf { !it.isNullOrBlank() } ?: fallback.year,
             genre = primary.genre.takeIf { !it.isNullOrBlank() } ?: fallback.genre,
@@ -98,6 +101,7 @@ class FileProcessor @Inject constructor(
         filePaths: List<String>,
         maxConcurrency: Int = 4
     ): List<AudioFile> = coroutineScope {
+        val scanStart = PerfLog.now()
         val semaphore = Semaphore(maxConcurrency)
         filePaths
             .map { path ->
@@ -113,6 +117,7 @@ class FileProcessor @Inject constructor(
                 }
             }.awaitAll().filterNotNull().also { result ->
                 Timber.tag("Voxly").i("FileProcessor scanFilesInParallel: processed=${result.size} total=${filePaths.size}")
+                PerfLog.took("M2/file.parse", scanStart, "processed=${result.size} total=${filePaths.size}")
             }
     }
 }

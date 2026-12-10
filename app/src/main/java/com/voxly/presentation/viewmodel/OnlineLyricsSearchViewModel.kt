@@ -2,6 +2,7 @@ package com.voxly.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.voxly.R
 import com.voxly.domain.repository.AudioRepository
 import com.voxly.domain.repository.LyricsRepository
 import com.voxly.domain.repository.LyricsSourceResult
@@ -37,7 +38,8 @@ class OnlineLyricsSearchViewModel @AssistedInject constructor(
     @ApplicationContext private val context: android.content.Context,
     private val audioRepository: AudioRepository,
     private val lyricsRepository: LyricsRepository,
-    private val searchSeedHolder: SearchSeedHolder
+    private val searchSeedHolder: SearchSeedHolder,
+    private val pendingMetadataHolder: PendingMetadataHolder
 ) : ViewModel() {
 
     private val filePath: String = navKey.filePath
@@ -87,8 +89,9 @@ class OnlineLyricsSearchViewModel @AssistedInject constructor(
             val album: String?
 
             if (seed != null) {
-                // 使用编辑中的实时值，进行清理
+                // 使用编辑中的实时值，进行清理；标题缺失时用原始文件名兜底
                 track = sanitizeSearchTerm(seed.title).orEmpty()
+                    .ifBlank { File(targetPath).nameWithoutExtension }
                 artist = sanitizeSearchTerm(seed.artist)
                 album = sanitizeSearchTerm(seed.album)
             } else {
@@ -100,7 +103,8 @@ class OnlineLyricsSearchViewModel @AssistedInject constructor(
                         val rawTitle = metadata.title.orEmpty()
                         val rawArtist = metadata.artist?.takeIf { it.isNotBlank() }
                         val rawAlbum = metadata.album?.takeIf { it.isNotBlank() }
-                        track = sanitizeSearchTerm(rawTitle) ?: rawTitle
+                        track = (sanitizeSearchTerm(rawTitle) ?: rawTitle)
+                            .ifBlank { File(targetPath).nameWithoutExtension }
                         artist = sanitizeSearchTerm(rawArtist)
                         album = sanitizeSearchTerm(rawAlbum)
 
@@ -139,6 +143,11 @@ class OnlineLyricsSearchViewModel @AssistedInject constructor(
     }
 
     private fun performLyricsSearch(track: String, artist: String?, album: String?) {
+        if (track.isBlank()) {
+            _errorMessage.tryEmit(context.getString(R.string.error_missing_title))
+            _isLoading.update { false }
+            return
+        }
         viewModelScope.launch {
             try {
                 _searchState.update { LyricsSearchState(isSearching = true) }
@@ -186,6 +195,7 @@ class OnlineLyricsSearchViewModel @AssistedInject constructor(
      */
     fun selectLyrics(result: OnlineLyricsResult) {
         _selectedLyrics.update { result }
+        pendingMetadataHolder.putLyrics(filePath, result)
     }
 
     /**

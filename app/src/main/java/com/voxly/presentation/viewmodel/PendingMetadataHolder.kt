@@ -1,10 +1,13 @@
 package com.voxly.presentation.viewmodel
 
 import com.voxly.domain.model.AudioMetadata
+import com.voxly.domain.repository.OnlineLyricsResult
+import com.voxly.domain.repository.OnlineRecording
 import dagger.hilt.android.scopes.ActivityRetainedScoped
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 
@@ -17,8 +20,23 @@ import javax.inject.Inject
 @ActivityRetainedScoped
 class PendingMetadataHolder @Inject constructor() {
 
+    data class PendingEditorSelection(
+        val coverArt: OnlineRecording? = null,
+        val lyrics: OnlineLyricsResult? = null
+    )
+
     private val _pending = MutableStateFlow<Map<String, AudioMetadata>>(emptyMap())
     val pending: StateFlow<Map<String, AudioMetadata>> = _pending.asStateFlow()
+
+    private val _selections = MutableStateFlow<Map<String, PendingEditorSelection>>(emptyMap())
+    val selections: StateFlow<Map<String, PendingEditorSelection>> = _selections.asStateFlow()
+
+    /**
+     * 3000x3000 cover bytes that finished downloading AFTER the metadata was applied.
+     * The editor consumes them and attaches the cover without blocking the return.
+     */
+    private val _lateCovers = MutableStateFlow<Map<String, ByteArray>>(emptyMap())
+    val lateCovers: StateFlow<Map<String, ByteArray>> = _lateCovers.asStateFlow()
 
     /**
      * 为指定文件路径设置待处理的元数据。
@@ -33,11 +51,38 @@ class PendingMetadataHolder @Inject constructor() {
      * @return 如果有待处理数据则返回，否则返回 null
      */
     fun consume(filePath: String): AudioMetadata? {
-        val metadata = _pending.value[filePath]
-        if (metadata != null) {
-            _pending.update { it - filePath }
+        val previous = _pending.getAndUpdate { it - filePath }
+        return previous[filePath]
+    }
+
+    fun putCover(filePath: String, coverArt: OnlineRecording) {
+        _selections.update { current ->
+            val existing = current[filePath] ?: PendingEditorSelection()
+            current + (filePath to existing.copy(coverArt = coverArt))
         }
-        return metadata
+    }
+
+    fun putLyrics(filePath: String, lyrics: OnlineLyricsResult) {
+        _selections.update { current ->
+            val existing = current[filePath] ?: PendingEditorSelection()
+            current + (filePath to existing.copy(lyrics = lyrics))
+        }
+    }
+
+    fun consumeSelections(filePath: String): PendingEditorSelection? {
+        val previous = _selections.getAndUpdate { it - filePath }
+        return previous[filePath]
+    }
+
+    /** Hand a late-arriving cover to the editor for [filePath]. */
+    fun putLateCover(filePath: String, coverArtBytes: ByteArray) {
+        _lateCovers.update { it + (filePath to coverArtBytes) }
+    }
+
+    /** Consume (read + remove) the late cover for [filePath], if any. */
+    fun consumeLateCover(filePath: String): ByteArray? {
+        val previous = _lateCovers.getAndUpdate { it - filePath }
+        return previous[filePath]
     }
 
     /**
@@ -45,5 +90,7 @@ class PendingMetadataHolder @Inject constructor() {
      */
     fun clearAll() {
         _pending.value = emptyMap()
+        _selections.value = emptyMap()
+        _lateCovers.value = emptyMap()
     }
 }

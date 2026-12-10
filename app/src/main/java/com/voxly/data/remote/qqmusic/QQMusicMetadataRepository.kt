@@ -68,6 +68,9 @@ class QQMusicMetadataRepository @Inject constructor(
                     val result = searchQQMusicByArtistAlbum(artist, album, limit)
                     result
                         .onSuccess { releases ->
+                            if (releases.isEmpty()) {
+                                Timber.w("QQ Music: 0 results for artist=$artist album=$album (HTTP 200, no error)")
+                            }
                             releases.forEach { release ->
                                 trySend(OnlineSourceResult.ReleaseResult(release, OnlineSource.QQ_MUSIC))
                             }
@@ -107,6 +110,9 @@ class QQMusicMetadataRepository @Inject constructor(
                     val result = searchByTrackBlocking(title, artist, limit)
                     result
                         .onSuccess { recordings ->
+                            if (recordings.isEmpty()) {
+                                Timber.w("QQ Music: 0 results for title=$title artist=${artist ?: ""} (HTTP 200, no error)")
+                            }
                             recordings.forEach { recording ->
                                 trySend(OnlineSourceResult.RecordingResult(recording, OnlineSource.QQ_MUSIC))
                             }
@@ -470,12 +476,12 @@ class QQMusicMetadataRepository @Inject constructor(
 
         val mid = albumMid?.trim().orEmpty()
         if (mid.isNotBlank()) {
-            return "https://y.gtimg.cn/music/photo_new/T002R500x500M000${mid}.jpg"
+            return "https://y.gtimg.cn/music/photo_new/T002R1500x1500M000${mid}.jpg"
         }
 
         val id = fallbackId?.trim().orEmpty()
         if (id.isNotBlank()) {
-            return "https://y.gtimg.cn/music/photo_new/T002R500x500M000${id}.jpg"
+            return "https://y.gtimg.cn/music/photo_new/T002R1500x1500M000${id}.jpg"
         }
         return null
     }

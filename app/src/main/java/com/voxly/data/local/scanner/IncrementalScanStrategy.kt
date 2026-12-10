@@ -1,5 +1,6 @@
 package com.voxly.data.local.scanner
 
+import com.voxly.core.util.PerfLog
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.SettingsDataStore
 import com.voxly.domain.model.AudioFile
@@ -36,6 +37,7 @@ class IncrementalScanStrategy @Inject constructor(
         onProgress: suspend (List<AudioFile>) -> Unit
     ): List<AudioFile> = withContext(Dispatchers.IO) {
         Timber.tag("Voxly").i("IncrementalScanStrategy scan started")
+        val scanStart = PerfLog.now()
 
         // 1. Determine the last scan baseline. The authoritative source is the
         //    persisted last-scan-completion time (a real scan boundary, not a
@@ -55,15 +57,18 @@ class IncrementalScanStrategy @Inject constructor(
         val currentFiles = mediaStoreDataSource.queryFilesChangedSince(lastScanTimeSecs)
         val currentPaths = currentFiles.map { it.first }.toSet()
         Timber.i(TAG, "Incremental scan: ${currentFiles.size} files changed since last scan")
+        PerfLog.took("M2/inc.queryChanged", scanStart, "changed=${currentFiles.size} baselineSecs=$lastScanTimeSecs")
 
         // 3. Load cached files and separate retained vs changed.
         val cachedFiles = libraryCache.getCachedAudioFilesOnce()
+        PerfLog.at("M2/inc.cachedRead", "files=${cachedFiles.size}")
         val retainedFiles = cachedFiles.filter { it.path !in currentPaths }
 
         // 4. Re-scan changed files in parallel, emitting progress batches.
         //    Each batch is written to the cache immediately (by the caller)
         //    so the aggregator rebuilds incrementally and the UI sees results
         //    in stages — "progressive scan results".
+        val parseStart = PerfLog.now()
         val updatedFiles = if (currentFiles.isNotEmpty()) {
             val scanned = fileProcessor.scanFilesInParallel(currentFiles.map { it.first })
             scanned.chunked(PROGRESS_BATCH_SIZE).forEach { batch -> onProgress(batch) }
@@ -71,6 +76,7 @@ class IncrementalScanStrategy @Inject constructor(
         } else {
             emptyList()
         }
+        PerfLog.took("M2/inc.parse", parseStart, "files=${updatedFiles.size}")
 
         // 5. Deletion detection: files removed from MediaStore since the
         //    last scan must be purged from both the Room cache and the
@@ -78,8 +84,12 @@ class IncrementalScanStrategy @Inject constructor(
         //
         //    Uses a lightweight path-only query (2 columns, ~30ms for 10k
         //    files on modern hardware) and a single DELETE WHERE NOT IN.
+        val purgeStart = PerfLog.now()
         val allCurrentPaths = mediaStoreDataSource.queryAllPaths()
+        PerfLog.took("M2/inc.queryAllPaths", purgeStart, "paths=${allCurrentPaths.size}")
+        val cleanupStart = PerfLog.now()
         libraryCache.cleanupDeletedFiles(allCurrentPaths.toList())
+        PerfLog.took("M2/inc.cleanup", cleanupStart, "staleRemoved")
         val validPathsSet = allCurrentPaths
         val retained = retainedFiles.filter { it.path in validPathsSet }
         settingsDataStore.setLastKnownFileCount(allCurrentPaths.size)
@@ -88,6 +98,7 @@ class IncrementalScanStrategy @Inject constructor(
         // successful scan: the next comparison "DATE_MODIFIED > now" then only
         // catches changes that occur after this point.
         settingsDataStore.setLastScanCompletedAt(System.currentTimeMillis())
+        PerfLog.took("M2/inc.total", scanStart, "changed=${currentFiles.size}")
 
         if (updatedFiles.isEmpty()) {
             return@withContext retained

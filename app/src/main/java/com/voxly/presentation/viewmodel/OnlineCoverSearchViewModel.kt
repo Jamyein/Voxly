@@ -2,6 +2,7 @@ package com.voxly.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.voxly.R
 import com.voxly.data.local.SettingsDataStore
 import com.voxly.data.repository.AggregatedOnlineMetadataRepository
 import com.voxly.domain.repository.AudioRepository
@@ -56,7 +57,8 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
     private val audioRepository: AudioRepository,
     private val aggregatedOnlineMetadataRepository: AggregatedOnlineMetadataRepository,
     private val searchSeedHolder: SearchSeedHolder,
-    private val settingsDataStore: SettingsDataStore
+    private val settingsDataStore: SettingsDataStore,
+    private val pendingMetadataHolder: PendingMetadataHolder
 ) : ViewModel() {
 
     private val filePath: String = navKey.filePath
@@ -111,10 +113,11 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
             val artist: String?
 
             if (seed != null) {
-                // 使用编辑中的实时值，进行清理
+                // 使用编辑中的实时值，进行清理；标题缺失时用原始文件名兜底
                 val sanitizedTitle = sanitizeSearchTerm(seed.title)
                 val sanitizedArtist = sanitizeSearchTerm(seed.artist)
                 title = sanitizedTitle.orEmpty()
+                    .ifBlank { File(targetPath).nameWithoutExtension }
                 artist = sanitizedArtist
                 _searchTitle.update { title }
                 _searchArtist.update { artist }
@@ -129,7 +132,8 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
                         val metadata = audioFile.metadata
                         val rawTitle = metadata.title.orEmpty()
                         val rawArtist = metadata.artist?.takeIf { it.isNotBlank() }
-                        title = sanitizeSearchTerm(rawTitle) ?: rawTitle
+                        title = (sanitizeSearchTerm(rawTitle) ?: rawTitle)
+                            .ifBlank { File(targetPath).nameWithoutExtension }
                         artist = sanitizeSearchTerm(rawArtist) ?: rawArtist
 
                         _searchTitle.update { title }
@@ -154,6 +158,11 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
     }
 
     private fun performCoverSearch(title: String, artist: String?) {
+        if (title.isBlank()) {
+            viewModelScope.launch { _errorMessage.emit(context.getString(R.string.error_missing_title)) }
+            _isLoading.update { false }
+            return
+        }
         Timber.d(TAG, "performCoverSearch() title='$title', artist='$artist'")
         
         // 重置状态
@@ -331,6 +340,10 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
      * Apply the selected cover art asynchronously.
      * Returns the cover art bytes or null if not available.
      */
+    fun selectCover(recording: OnlineRecording) {
+        pendingMetadataHolder.putCover(filePath, recording)
+    }
+
     suspend fun applyCover(recording: OnlineRecording): ByteArray? {
         // First try to get from existing cover URL
         val existingCoverUrl = recording.coverArtUrl
@@ -349,19 +362,10 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
             return null
         }
 
-        val oldPreferred = aggregatedOnlineMetadataRepository.preferredSource
-        return try {
-            val targetSource = when (recording.source) {
-                OnlineSource.MUSICBRAINZ -> AggregatedOnlineMetadataRepository.DataSource.MUSICBRAINZ
-                OnlineSource.ITUNES -> AggregatedOnlineMetadataRepository.DataSource.ITUNES
-                OnlineSource.NETEASE -> AggregatedOnlineMetadataRepository.DataSource.NETEASE
-                OnlineSource.QQ_MUSIC -> AggregatedOnlineMetadataRepository.DataSource.QQ_MUSIC
-                else -> AggregatedOnlineMetadataRepository.DataSource.BOTH
-            }
-            aggregatedOnlineMetadataRepository.preferredSource = targetSource
-
-            val coverResult = aggregatedOnlineMetadataRepository.getCoverArt(releaseId)
-            coverResult.fold(
+        // Explicit source: no singleton-wide `preferredSource` mutation (that state is
+        // also read by metadata search and could shrink it to one provider).
+        return aggregatedOnlineMetadataRepository.getCoverArtForSource(recording.source, releaseId)
+            .fold(
                 onSuccess = { cover ->
                     if (cover != null) {
                         _coverFetchMessage.emit("Cover fetched successfully")
@@ -375,9 +379,6 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
                     null
                 }
             )
-        } finally {
-            aggregatedOnlineMetadataRepository.preferredSource = oldPreferred
-        }
     }
 
     /**
@@ -396,38 +397,21 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
             return null
         }
 
-        var resultBytes: ByteArray? = null
-
-        val oldPreferred = aggregatedOnlineMetadataRepository.preferredSource
-        try {
-            val targetSource = when (recording.source) {
-                OnlineSource.MUSICBRAINZ -> AggregatedOnlineMetadataRepository.DataSource.MUSICBRAINZ
-                OnlineSource.ITUNES -> AggregatedOnlineMetadataRepository.DataSource.ITUNES
-                OnlineSource.NETEASE -> AggregatedOnlineMetadataRepository.DataSource.NETEASE
-                OnlineSource.QQ_MUSIC -> AggregatedOnlineMetadataRepository.DataSource.QQ_MUSIC
-                else -> AggregatedOnlineMetadataRepository.DataSource.BOTH
-            }
-            aggregatedOnlineMetadataRepository.preferredSource = targetSource
-
-            val coverResult = aggregatedOnlineMetadataRepository.getCoverArt(releaseId)
-            coverResult.fold(
+        return aggregatedOnlineMetadataRepository.getCoverArtForSource(recording.source, releaseId)
+            .fold(
                 onSuccess = { cover ->
-                    resultBytes = cover
                     if (cover != null) {
                         _coverFetchMessage.emit("Cover fetched successfully")
                     } else {
                         _coverFetchMessage.emit("No online cover found")
                     }
+                    cover
                 },
                 onFailure = {
                     _coverFetchMessage.emit(it.message ?: "Cover fetch failed")
+                    null
                 }
             )
-        } finally {
-            aggregatedOnlineMetadataRepository.preferredSource = oldPreferred
-        }
-
-        return resultBytes
     }
 
     private fun sanitizeSearchTerm(value: String?): String? {

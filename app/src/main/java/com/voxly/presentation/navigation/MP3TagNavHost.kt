@@ -1,5 +1,7 @@
 package com.voxly.presentation.navigation
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -9,54 +11,33 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigation3.SupportingPaneSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberSupportingPaneSceneStrategy
-import androidx.compose.material3.ModalWideNavigationRail
-import androidx.compose.material3.WideNavigationRailItem
-import androidx.compose.material3.WideNavigationRailValue
-import androidx.compose.material3.rememberWideNavigationRailState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuOpen
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.dropUnlessResumed
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
@@ -69,13 +50,14 @@ import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import com.voxly.R
+import com.voxly.core.util.LogManager
 import com.voxly.data.local.AlbumSortOption
 import com.voxly.data.local.cover.CoverUriProvider
 import com.voxly.domain.model.AlbumGroup
 import com.voxly.domain.model.ArtistGroup
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.components.AnimatedBottomBarContainer
-import com.voxly.presentation.components.FloatingNavBarItem
+import com.voxly.presentation.components.FloatingNavDestination
 import com.voxly.presentation.components.FloatingToolbarNavigationBar
 import com.voxly.presentation.components.ProvideBottomBarVisibilityController
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
@@ -97,7 +79,12 @@ import com.voxly.presentation.screens.metadata.OnlineCoverSearchScreen
 import com.voxly.presentation.screens.metadata.OnlineLyricsSearchScreen
 import com.voxly.presentation.screens.metadata.OnlineMetadataScreen
 import com.voxly.presentation.theme.ExpressiveAnimations
+import com.voxly.presentation.theme.LocalCoverCornerMorphClip
+import com.voxly.presentation.theme.LocalCoverRowMorphClip
+import com.voxly.presentation.theme.LocalReducedMotion
 import com.voxly.presentation.theme.PageTransitionType
+import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
+import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
 import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.ui.unit.IntRect
@@ -117,22 +104,27 @@ import com.voxly.presentation.viewmodel.OnlineCoverSearchViewModel
 import com.voxly.presentation.viewmodel.OnlineLyricsSearchViewModel
 import com.voxly.presentation.viewmodel.OnlineMetadataViewModel
 import com.voxly.presentation.viewmodel.ReplayGainViewModel
-import com.voxly.presentation.viewmodel.SettingsViewModel
 import timber.log.Timber
 
 /**
  * Builds the NavDisplay transition metadata for a [PageTransitionType]. Every route is
- * classified by its navigation semantics (see the entry<…> calls below); the predictive-back
- * transform is route-aware — directionless types scale+fade, lateral types mirror the back
- * swipe edge (see [ExpressiveAnimations.pageTransitions]).
+ * classified by the MotionScheme token it consumes (see the entry<…> calls below); predictive
+ * back uses the M3 full-screen preview except for shared-element routes, which stay fade-only
+ * (see [ExpressiveAnimations.pageTransitions]).
  */
 @Composable
 private fun pageTransitionMetadata(type: PageTransitionType): Map<String, Any> {
     val transitions = ExpressiveAnimations.pageTransitions(type)
-    return metadata {
-        put(NavDisplay.TransitionKey) { transitions.enter togetherWith transitions.exit }
-        put(NavDisplay.PopTransitionKey) { transitions.popEnter togetherWith transitions.popExit }
-        put(NavDisplay.PredictivePopTransitionKey) { swipeEdge -> transitions.predictive(swipeEdge) }
+    val scheme = MaterialTheme.motionScheme
+    val reducedMotion = LocalReducedMotion.current
+    // The transition factories already remember by scheme; remember the metadata map too so
+    // its entry lambdas aren't rebuilt on every NavDisplay recomposition.
+    return remember(type, scheme, reducedMotion) {
+        metadata {
+            put(NavDisplay.TransitionKey) { transitions.enter togetherWith transitions.exit }
+            put(NavDisplay.PopTransitionKey) { transitions.popEnter togetherWith transitions.popExit }
+            put(NavDisplay.PredictivePopTransitionKey) { swipeEdge -> transitions.predictive(swipeEdge) }
+        }
     }
 }
 
@@ -158,6 +150,15 @@ private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
     NavEntryDecorator<NavKey>(
         decorate = @Composable { entry ->
             val transition = LocalNavAnimatedContentScope.current.transition
+            // 一个 nav entry 只创建一份共享过渡 clip（行端 / 网格圆角），页面内所有行通过
+            // CompositionLocal 复用——否则每一行都会各建一份 Morph、animateFloat 订阅和 Path，
+            // 长列表转场时逐帧开销随行数线性增长。编辑器封面是单例，自行创建即可，无需在此提供。
+            val rowCoverClip = rememberCoverMorphOverlayClip(transition, settled = 0f)
+            val cornerClip = rememberCornerMorphOverlayClip(
+                transition,
+                settledCornerDp = 12f,
+                targetCornerDp = 28f,
+            )
             val exiting =
                 transition.targetState != EnterExitState.Visible
             val blockModifier =
@@ -183,7 +184,12 @@ private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
                 } else {
                     Modifier
                 }
-            Box(modifier = blockModifier) { entry.Content() }
+            CompositionLocalProvider(
+                LocalCoverRowMorphClip provides rowCoverClip,
+                LocalCoverCornerMorphClip provides cornerClip,
+            ) {
+                Box(modifier = blockModifier) { entry.Content() }
+            }
         }
     )
 }
@@ -196,27 +202,18 @@ private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
 )
 @Composable
 fun MP3TagNavHost() {
-    val context = LocalContext.current
     val libraryViewModel: LibraryViewModel = hiltViewModel()
     val libraryScanViewModel: LibraryScanViewModel = hiltViewModel()
     val librarySettingsViewModel: LibrarySettingsViewModel = hiltViewModel()
     val libraryBatchViewModel: LibraryBatchViewModel = hiltViewModel()
-    val settingsViewModel: SettingsViewModel = hiltViewModel()
     val navigationStateViewModel: NavigationStateViewModel = hiltViewModel()
-
-    val settingsUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
-    val floatingBottomNavEnabled = settingsUiState.floatingBottomNavEnabled
 
     // Held in an activity-scoped ViewModel so the navigation position survives activity
     // recreation (e.g. the system relaunch on the first per-app locale application).
     val topLevelBackStack = navigationStateViewModel.topLevelBackStack
 
-    var pendingLyrics by remember { mutableStateOf<String?>(null) }
-    var pendingCoverArt by remember { mutableStateOf<ByteArray?>(null) }
-
     val topLevelRoute = topLevelBackStack.topLevelKey
     val showNavigationBar = isMainScreenKey(topLevelBackStack.backStack.lastOrNull())
-    val adaptiveInfo = currentWindowAdaptiveInfoV2()
 
     SharedTransitionLayout {
         val sharedTransitionScope = this@SharedTransitionLayout
@@ -233,13 +230,7 @@ fun MP3TagNavHost() {
                 libraryViewModel = libraryViewModel,
                 libraryScanViewModel = libraryScanViewModel,
                 librarySettingsViewModel = librarySettingsViewModel,
-                libraryBatchViewModel = libraryBatchViewModel,
-                pendingLyrics = pendingLyrics,
-                onPendingLyricsConsumed = { pendingLyrics = null },
-                pendingCoverArt = pendingCoverArt,
-                onPendingCoverArtConsumed = { pendingCoverArt = null },
-                onPendingLyricsSet = { pendingLyrics = it },
-                onPendingCoverArtSet = { pendingCoverArt = it }
+                libraryBatchViewModel = libraryBatchViewModel
             )
         }
 
@@ -257,34 +248,54 @@ fun MP3TagNavHost() {
             if (!isArtistsSelected) topLevelBackStack.addTopLevel(Artists)
         }
 
-        // Per the Navigation 3 official "Common UI" recipe
-        // (kb://android/guide/navigation/navigation-3/recipes/common-ui), the top-level shell
-        // is `Scaffold(bottomBar = { NavigationBar { ... } })` + `NavDisplay`. We extend the
-        // recipe for tablets: instead of NavigationSuiteScaffold's auto-rail (which mixes M3
-        // convenience into a Navigation 3 host), we render ModalWideNavigationRail ourselves
-        // and pass an EMPTY bottomBar on Expanded so the Scaffold reserves no bottom space —
-        // this avoids the gesture-nav ghost area entirely.
-        //
-        // M3 1.5.0-alpha21 does not ship a "modal wide rail" layout in NavigationSuiteScaffold
-        // (only WideNavigationRailCollapsed/Expanded, which are non-modal). The doc's
-        // "Customize navigation types" pattern uses NavigationSuiteType.NavigationDrawer
-        // (PermanentDrawerSheet); for the modal variant we follow the component sample at
-        // androidx.compose.material3.samples.ModalWideNavigationRailSample.
-        //
+        // The floating pill is the ONLY bottom navigation at every window size — the old
+        // compact-width M3 NavigationBar and the expanded-width ModalWideNavigationRail are
+        // gone. Destinations are static descriptors so the bar can hit-test a horizontal drag
+        // against their measured bounds and morph its indicator between them.
+        val filesLabel = stringResource(R.string.nav_files)
+        val albumsLabel = stringResource(R.string.nav_albums)
+        val artistsLabel = stringResource(R.string.nav_artists)
+        val destinations = remember(filesLabel, albumsLabel, artistsLabel) {
+            listOf(
+                FloatingNavDestination(
+                    label = filesLabel,
+                    icon = AppIcon.FolderOutlined.vector,
+                    selectedIcon = AppIcon.Folder.vector
+                ),
+                FloatingNavDestination(
+                    label = albumsLabel,
+                    icon = AppIcon.AlbumOutlined.vector,
+                    selectedIcon = AppIcon.Album.vector
+                ),
+                FloatingNavDestination(
+                    label = artistsLabel,
+                    icon = AppIcon.ArtistOutlined.vector,
+                    selectedIcon = AppIcon.Artist.vector
+                )
+            )
+        }
+        val selectedIndex = when {
+            isFileSelected -> 0
+            isAlbumsSelected -> 1
+            else -> 2
+        }
+        val onSelectDestination: (Int) -> Unit = { index ->
+            when (index) {
+                0 -> onFileBrowserClick()
+                1 -> onAlbumsClick()
+                else -> onArtistsClick()
+            }
+        }
+
         // **Edge-to-edge note**: M3 Scaffold's source comment says
         //   "Scaffold will take the insets into account from the top/bottom only if the
         //    topBar/bottomBar are not present, as the scaffold expect topBar/bottomBar to
         //    handle insets instead."
         // With our empty topBar slot, the default `contentWindowInsets` (system bars) would
         // cause the outer Scaffold to consume the status-bar inset, pushing the inner screen
-        // Scaffolds' TopAppBars down so they cannot reach the status bar. The empty bottomBar
-        // on Expanded would do the same to the gesture-nav inset, leaving a non-immersive band.
-        // Setting `contentWindowInsets = WindowInsets(0)` makes the outer shell claim NO insets
-        // — each inner screen Scaffold (or M3 component) handles its own window insets.
-        val windowSizeClass = adaptiveInfo.windowSizeClass
-        val isExpandedWidth = windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
-        val railState = rememberWideNavigationRailState()
-        val railScope = rememberCoroutineScope()
+        // Scaffolds' TopAppBars down so they cannot reach the status bar. The floating pill
+        // handles its own safe-drawing insets, so the shell claims NO insets
+        // (`contentWindowInsets = WindowInsets(0)`) and lets each inner screen handle its own.
 
         // Wrap the Scaffold so BOTH the bottomBar slot (which calls
         // AnimatedBottomBarContainer and reads LocalBottomBarVisibilityController.current)
@@ -297,189 +308,28 @@ fun MP3TagNavHost() {
         // (see BottomBarVisibilityController.bind).
         ProvideBottomBarVisibilityController(screenId = topLevelBackStack.topLevelKey.toString()) {
             Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                // Only show the bottom NavigationBar on compact widths. On Expanded we leave
-                // the slot empty (no composable) so Scaffold reserves zero bottom space.
-                // 大屏 + 悬浮底栏开启 → 走底部栏路径(覆盖 NavigationRail);
-                // 否则保持原行为:仅在非大屏显示底部栏,大屏留空给 rail 用。
-                val showBottomBar = showNavigationBar && (
-                    !isExpandedWidth || floatingBottomNavEnabled
-                )
-                if (showBottomBar) {
-                    // AnimatedBottomBarContainer reads the visibility state from the shared
-                    // BottomBarVisibilityController (provided by ProvideBottomBarVisibilityController
-                    // in navDisplayContent) and animates the slot's height in/out. When the bar
-                    // is hidden the Scaffold reserves no bottom space and the inner LazyColumn
-                    // gets more vertical room to scroll through.
-                    AnimatedBottomBarContainer {
-                        if (floatingBottomNavEnabled) {
-                            // M3E Floating Pill — use the custom FloatingNavBarItem (not
-                            // NavigationBarItem) so we suppress the icon ripple / gray
-                            // state-layer that M3 paints on selection. Each item paints its
-                            // own content-sized capsule that expands from the center on
-                            // selection.
-                            FloatingToolbarNavigationBar {
-                                FloatingNavBarItem(
-                                    selected = isFileSelected,
-                                    onClick = onFileBrowserClick,
-                                    icon = AppIcon.FolderOutlined.vector,
-                                    selectedIcon = AppIcon.Folder.vector,
-                                    label = "Files"
-                                )
-                                FloatingNavBarItem(
-                                    selected = isAlbumsSelected,
-                                    onClick = onAlbumsClick,
-                                    icon = AppIcon.AlbumOutlined.vector,
-                                    selectedIcon = AppIcon.Album.vector,
-                                    label = "Albums"
-                                )
-                                FloatingNavBarItem(
-                                    selected = isArtistsSelected,
-                                    onClick = onArtistsClick,
-                                    icon = AppIcon.ArtistOutlined.vector,
-                                    selectedIcon = AppIcon.Artist.vector,
-                                    label = "Artists"
-                                )
-                            }
-                        } else {
-                            // Standard M3 NavigationBar — built-in icon-only indicator pill.
-                            NavigationBar {
-                                NavigationBarItem(
-                                    selected = isFileSelected,
-                                    onClick = onFileBrowserClick,
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (isFileSelected) AppIcon.Folder.vector else AppIcon.FolderOutlined.vector,
-                                            contentDescription = "Files"
-                                        )
-                                    },
-                                    label = { Text("Files") }
-                                )
-                                NavigationBarItem(
-                                    selected = isAlbumsSelected,
-                                    onClick = onAlbumsClick,
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (isAlbumsSelected) AppIcon.Album.vector else AppIcon.AlbumOutlined.vector,
-                                            contentDescription = "Albums"
-                                        )
-                                    },
-                                    label = { Text("Albums") }
-                                )
-                                NavigationBarItem(
-                                    selected = isArtistsSelected,
-                                    onClick = onArtistsClick,
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (isArtistsSelected) AppIcon.Artist.vector else AppIcon.ArtistOutlined.vector,
-                                            contentDescription = "Artists"
-                                        )
-                                    },
-                                    label = { Text("Artists") }
-                                )
-                            }
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    if (showNavigationBar) {
+                        // AnimatedBottomBarContainer reads the visibility state from the shared
+                        // BottomBarVisibilityController (provided by
+                        // ProvideBottomBarVisibilityController above) and animates the slot's
+                        // height in/out. When the bar is hidden the Scaffold reserves no bottom
+                        // space and the inner LazyColumn gets more vertical room to scroll through.
+                        AnimatedBottomBarContainer {
+                            FloatingToolbarNavigationBar(
+                                destinations = destinations,
+                                selectedIndex = selectedIndex,
+                                onSelect = onSelectDestination
+                            )
                         }
                     }
                 }
-            }
-        ) { innerPadding ->
-            // Reserve the bottomBar slot ONLY for the opaque M3 NavigationBar (non-floating),
-            // whose surface the list must clear. The floating pill instead OVERLAYS the content:
-            // Scaffold draws the bottomBar on top of the content (BottomBarZIndex > ContentZIndex),
-            // so content runs edge-to-edge behind the pill — reserving innerPadding there would
-            // leave a tall band of the Scaffold's containerColor (near-black in dark theme)
-            // between the list and the pill. Even with contentWindowInsets = WindowInsets(0),
-            // innerPadding.bottom equals the bar's measured height whenever the bottomBar slot is
-            // non-empty, and collapses to zero when the bar hides. consumeWindowInsets forwards
-            // the reservation to inner screens so their own navigationBar paddings (FAB, list
-            // contentPadding) don't double up.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (floatingBottomNavEnabled) {
-                            // Floating pill: no reservation — content stays edge-to-edge under it.
-                            Modifier
-                        } else {
-                            Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)
-                        }
-                    )
-            ) {
-            if (isExpandedWidth) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    // 大屏 + 悬浮底栏开启 → 不渲染 rail,把整行让给内容
-                    if (showNavigationBar && !floatingBottomNavEnabled) {
-                        ModalWideNavigationRail(
-                            state = railState,
-                            header = {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    IconButton(onClick = { railScope.launch { railState.toggle() } }) {
-                                        Icon(
-                                            imageVector = if (railState.targetValue == WideNavigationRailValue.Expanded) {
-                                                Icons.AutoMirrored.Filled.MenuOpen
-                                            } else {
-                                                Icons.Filled.Menu
-                                            },
-                                            contentDescription = "Toggle navigation rail"
-                                        )
-                                    }
-                                }
-                            }
-                        ) {
-                            val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
-                            WideNavigationRailItem(
-                                selected = isFileSelected,
-                                onClick = onFileBrowserClick,
-                                icon = {
-                                    Icon(
-                                        imageVector = if (isFileSelected) AppIcon.Folder.vector else AppIcon.FolderOutlined.vector,
-                                        contentDescription = "Files"
-                                    )
-                                },
-                                label = { Text("Files") },
-                                railExpanded = railExpanded
-                            )
-                            WideNavigationRailItem(
-                                selected = isAlbumsSelected,
-                                onClick = onAlbumsClick,
-                                icon = {
-                                    Icon(
-                                        imageVector = if (isAlbumsSelected) AppIcon.Album.vector else AppIcon.AlbumOutlined.vector,
-                                        contentDescription = "Albums"
-                                    )
-                                },
-                                label = { Text("Albums") },
-                                railExpanded = railExpanded
-                            )
-                            WideNavigationRailItem(
-                                selected = isArtistsSelected,
-                                onClick = onArtistsClick,
-                                icon = {
-                                    Icon(
-                                        imageVector = if (isArtistsSelected) AppIcon.Artist.vector else AppIcon.ArtistOutlined.vector,
-                                        contentDescription = "Artists"
-                                    )
-                                },
-                                label = { Text("Artists") },
-                                railExpanded = railExpanded
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.background)
-                    ) {
-                        navDisplayContent()
-                    }
-                }
-            } else {
+            ) { _ ->
+                // The floating pill OVERLAYS the content: no innerPadding reservation, so pages
+                // run edge-to-edge behind the capsule. Reserving it would leave a band of the
+                // Scaffold's containerColor (near-black in dark theme) between list and pill.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -488,8 +338,6 @@ fun MP3TagNavHost() {
                     navDisplayContent()
                 }
             }
-            }   // closes the innerPadding Box
-        }
         }   // closes ProvideBottomBarVisibilityController
     }       // closes SharedTransitionLayout
 }           // closes MP3TagNavHost
@@ -506,13 +354,7 @@ private fun MP3TagNavDisplay(
     libraryViewModel: LibraryViewModel,
     libraryScanViewModel: LibraryScanViewModel,
     librarySettingsViewModel: LibrarySettingsViewModel,
-    libraryBatchViewModel: LibraryBatchViewModel,
-    pendingLyrics: String?,
-    onPendingLyricsConsumed: () -> Unit,
-    pendingCoverArt: ByteArray?,
-    onPendingCoverArtConsumed: () -> Unit,
-    onPendingLyricsSet: (String) -> Unit,
-    onPendingCoverArtSet: (ByteArray) -> Unit
+    libraryBatchViewModel: LibraryBatchViewModel
 ) {
     // 列表→编辑器/详情的封面 URI 快速通道：点击时用 CoverUriProvider 解析与列表行完全相同的 URI
     // （列表行渲染时已填充其静态 folder/embedded 缓存，命中 µs 级）随 NavKey 传入目标端 →
@@ -521,8 +363,19 @@ private fun MP3TagNavDisplay(
     val context = LocalContext.current
     val coverUriProvider = remember(context) { CoverUriProvider(context.applicationContext) }
     val navScope = rememberCoroutineScope()
+
+    // Black-box route tracking: keep the visible screen in report headers and the log
+    // stream, so crash/stall reports can say what the app was doing.
+    val currentRouteKey = topLevelBackStack.backStack.lastOrNull()
+    LaunchedEffect(currentRouteKey) {
+        currentRouteKey?.let { LogManager.markRoute(describeNavKey(it)) }
+    }
+    // Supporting-pane scenes (Online*) have no route transition metadata. Give NavDisplay the
+    // app-level effects-token fallback so compact navigation never drops to Navigation3's
+    // 700 ms default, and predictive back follows the M3 full-screen preview.
+    val fallbackTransitions = ExpressiveAnimations.pageTransitions(PageTransitionType.FadeEffects)
     // Theme-linked bounds spec for the adaptive supporting-pane scene (Online* screens), so
-    // the pane motion follows the MotionScheme (and collapses under reduced motion).
+    // the pane motion follows the default spatial token and collapses under reduced motion.
     val paneBoundsSpec = rememberPaneBoundsAnimationSpec()
     val navigateToMetadataEditor: (String, String?) -> Unit = remember(
         topLevelBackStack, coverUriProvider, navScope
@@ -537,15 +390,30 @@ private fun MP3TagNavDisplay(
         }
     }
 
+    // NavDisplay disables its own back handler when the current scene has no previous
+    // entry (cold start on a root tab). Without this, the system back gesture is swallowed.
+    BackHandler(enabled = topLevelBackStack.backStack.size == 1) {
+        (context as? Activity)?.finish()
+    }
+
     NavDisplay(
         backStack = topLevelBackStack.backStack,
         entryDecorators = listOf(
             rememberSaveableStateHolderNavEntryDecorator(),
             transitionInputBlocker()
         ),
-        onBack = { topLevelBackStack.removeLast() },
+        // Root tab has nothing left to pop — let the back gesture exit the app instead of
+        // being swallowed (Child pages still pop normally).
+        onBack = {
+            if (!topLevelBackStack.removeLast()) {
+                (context as? Activity)?.finish()
+            }
+        },
+        transitionSpec = { fallbackTransitions.enter togetherWith fallbackTransitions.exit },
+        popTransitionSpec = { fallbackTransitions.popEnter togetherWith fallbackTransitions.popExit },
+        predictivePopTransitionSpec = { swipeEdge -> fallbackTransitions.predictive(swipeEdge) },
         entryProvider = entryProvider<NavKey> {
-            entry<FileBrowser>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
+            entry<FileBrowser>(metadata = pageTransitionMetadata(PageTransitionType.FadeEffects)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 FileBrowserAdaptiveScreen(
                     viewModel = libraryViewModel,
@@ -566,7 +434,7 @@ private fun MP3TagNavDisplay(
                 )
             }
 
-            entry<Albums>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
+            entry<Albums>(metadata = pageTransitionMetadata(PageTransitionType.FadeEffects)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 AlbumAdaptiveScreen(
                     onNavigateToSettings = { topLevelBackStack.add(Settings) },
@@ -574,13 +442,13 @@ private fun MP3TagNavDisplay(
                         // 携带列表页已渲染的封面来源（与 AlbumGridItem 的选图逻辑一致），
                         // 详情页首帧即可命中同一 memoryCacheKey 的位图。
                         val coverFile = albumGroup.files.firstOrNull {
-                            it.mediaStoreAlbumId != null && it.mediaStoreAlbumId > 0
+                            it.coverAlbumId != null
                         } ?: albumGroup.files.firstOrNull()
                         topLevelBackStack.add(
                             AlbumDetail(
                                 albumName = albumGroup.name,
                                 albumArtist = albumGroup.albumArtist ?: "",
-                                initialCoverAlbumId = coverFile?.mediaStoreAlbumId ?: 0,
+                                initialCoverAlbumId = coverFile?.coverAlbumId ?: 0,
                                 initialCoverPath = coverFile?.path ?: "",
                             )
                         )
@@ -593,7 +461,7 @@ private fun MP3TagNavDisplay(
             }
 
             @OptIn(ExperimentalMaterial3Api::class)
-            entry<Artists>(metadata = pageTransitionMetadata(PageTransitionType.FadePage)) {
+            entry<Artists>(metadata = pageTransitionMetadata(PageTransitionType.FadeEffects)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 val artistViewModel: ArtistViewModel = hiltViewModel()
                 var showSearchSheet by remember { mutableStateOf(false) }
@@ -612,7 +480,7 @@ private fun MP3TagNavDisplay(
                             // 搜索结果文件可能未在列表中渲染过——用 albumId 走与列表行完全相同的
                             // 解析参数，folder/embedded 缓存命中或直接解析都得到列表行同款 URI。
                             val uri = coverUriProvider.getCoverUri(
-                                audioFile.mediaStoreAlbumId,
+                                audioFile.coverAlbumId,
                                 audioFile.path
                             )
                             topLevelBackStack.add(
@@ -630,13 +498,13 @@ private fun MP3TagNavDisplay(
                 )
             }
 
-            entry<Settings>(metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)) {
+            entry<Settings>(metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)) {
                 SettingsEntry(topLevelBackStack)
             }
 
             entry<DirectoryContent>(
                 clazzContentKey = { key -> "DirectoryContent_${key.directoryUri}" },
-                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 DirectoryContentAdaptiveScreen(
@@ -677,16 +545,12 @@ private fun MP3TagNavDisplay(
 
             entry<MetadataEditor>(
                 clazzContentKey = { key -> "MetadataEditor_${key.filePath}" },
-                metadata = pageTransitionMetadata(PageTransitionType.ContainerTransform)
+                metadata = pageTransitionMetadata(PageTransitionType.FastSpatial)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 MetadataEditorEntry(
                     key = key,
                     topLevelBackStack = topLevelBackStack,
-                    pendingLyrics = pendingLyrics,
-                    onPendingLyricsConsumed = onPendingLyricsConsumed,
-                    pendingCoverArt = pendingCoverArt,
-                    onPendingCoverArtConsumed = onPendingCoverArtConsumed,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
@@ -694,7 +558,7 @@ private fun MP3TagNavDisplay(
 
             entry<ReplayGainScanner>(
                 clazzContentKey = { key -> "ReplayGainScanner_${key.filePaths.hashCode()}" },
-                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) { key ->
                 ReplayGainScannerEntry(key, topLevelBackStack, coverUriProvider, navScope)
             }
@@ -710,33 +574,33 @@ private fun MP3TagNavDisplay(
                 clazzContentKey = { key -> "OnlineLyricsSearch_${key.filePath}" },
                 metadata = { key -> supportingPaneExtraMetadata(key.filePath, paneBoundsSpec) }
             ) { key ->
-                OnlineLyricsSearchEntry(key, topLevelBackStack, onPendingLyricsSet = onPendingLyricsSet)
+                OnlineLyricsSearchEntry(key, topLevelBackStack)
             }
 
             entry<OnlineCoverSearch>(
                 clazzContentKey = { key -> "OnlineCoverSearch_${key.filePath}" },
                 metadata = { key -> supportingPaneExtraMetadata(key.filePath, paneBoundsSpec) }
             ) { key ->
-                OnlineCoverSearchEntry(key, topLevelBackStack, onPendingCoverArtSet = onPendingCoverArtSet)
+                OnlineCoverSearchEntry(key, topLevelBackStack)
             }
 
             entry<LyricsSelector>(
                 clazzContentKey = { key -> "LyricsSelector_${key.filePath}" },
-                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) { key ->
                 LyricsSelectorEntry(key, topLevelBackStack)
             }
 
             entry<LyricsPoster>(
                 clazzContentKey = { key -> "LyricsPoster_${key.filePath}" },
-                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) { key ->
                 LyricsPosterEntry(key, topLevelBackStack)
             }
 
             entry<AlbumDetail>(
                 clazzContentKey = { key -> "AlbumDetail_${key.albumName}_${key.albumArtist}" },
-                metadata = pageTransitionMetadata(PageTransitionType.EmphasizedContainer)
+                metadata = pageTransitionMetadata(PageTransitionType.SlowSpatial)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 AlbumDetailEntry(
@@ -751,7 +615,7 @@ private fun MP3TagNavDisplay(
 
             entry<ArtistDetail>(
                 clazzContentKey = { key -> "ArtistDetail_${key.artistName}" },
-                metadata = pageTransitionMetadata(PageTransitionType.EmphasizedContainer)
+                metadata = pageTransitionMetadata(PageTransitionType.SlowSpatial)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 ArtistDetailEntry(
@@ -765,7 +629,7 @@ private fun MP3TagNavDisplay(
             }
 
             entry<ScanDirectorySettings>(
-                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) {
                 com.voxly.presentation.screens.ScanDirectorySettingsScreen(
                     onNavigateBack = { topLevelBackStack.removeLast() }
@@ -773,7 +637,7 @@ private fun MP3TagNavDisplay(
             }
 
             entry<SourceSettings>(
-                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) {
                 SourceSettingsScreen(
                     onNavigateBack = { topLevelBackStack.removeLast() }
@@ -781,7 +645,7 @@ private fun MP3TagNavDisplay(
             }
 
             entry<LogViewer>(
-                metadata = pageTransitionMetadata(PageTransitionType.SharedAxisX)
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) {
                 LogViewerScreen(
                     onBack = { topLevelBackStack.removeLast() }
@@ -790,8 +654,9 @@ private fun MP3TagNavDisplay(
         },
         sharedTransitionScope = sharedTransitionScope,
         sceneStrategies = listOf(
-            rememberSupportingPaneSceneStrategy<NavKey>(),
-            BottomSheetSceneStrategy()
+            // Overlay strategies must precede non-overlay ones (official BottomSheet recipe).
+            BottomSheetSceneStrategy(),
+            rememberSupportingPaneSceneStrategy<NavKey>()
         )
     )
 }
@@ -810,15 +675,11 @@ private fun SettingsEntry(topLevelBackStack: TopLevelBackStack<NavKey>) {
 private fun MetadataEditorEntry(
     key: MetadataEditor,
     topLevelBackStack: TopLevelBackStack<NavKey>,
-    pendingLyrics: String?,
-    onPendingLyricsConsumed: () -> Unit,
-    pendingCoverArt: ByteArray?,
-    onPendingCoverArtConsumed: () -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val viewModel = hiltViewModel<MetadataEditorViewModel, MetadataEditorViewModel.Factory>(
-        key = key.filePath,
+        key = "editor:${key.filePath}",
         creationCallback = { factory -> factory.create(key) }
     )
     MetadataEditorScreen(
@@ -847,10 +708,6 @@ private fun MetadataEditorEntry(
                 )
             )
         },
-        pendingOnlineLyrics = pendingLyrics,
-        onConsumePendingOnlineLyrics = onPendingLyricsConsumed,
-        pendingOnlineCoverArt = pendingCoverArt,
-        onConsumePendingOnlineCoverArt = onPendingCoverArtConsumed,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope
     )
@@ -884,7 +741,7 @@ private fun ReplayGainScannerEntry(
 @Composable
 private fun OnlineMetadataEntry(key: OnlineMetadata, topLevelBackStack: TopLevelBackStack<NavKey>) {
     val viewModel = hiltViewModel<OnlineMetadataViewModel, OnlineMetadataViewModel.Factory>(
-        key = key.filePath,
+        key = "online-metadata:${key.filePath}",
         creationCallback = { factory -> factory.create(key) }
     )
     OnlineMetadataScreen(
@@ -902,29 +759,24 @@ private fun OnlineMetadataEntry(key: OnlineMetadata, topLevelBackStack: TopLevel
 @Composable
 private fun OnlineLyricsSearchEntry(
     key: OnlineLyricsSearch,
-    topLevelBackStack: TopLevelBackStack<NavKey>,
-    onPendingLyricsSet: (String) -> Unit
+    topLevelBackStack: TopLevelBackStack<NavKey>
 ) {
     val viewModel = hiltViewModel<OnlineLyricsSearchViewModel, OnlineLyricsSearchViewModel.Factory>(
-        key = key.filePath,
+        key = "online-lyrics:${key.filePath}",
         creationCallback = { factory -> factory.create(key) }
     )
     OnlineLyricsSearchScreen(
         filePath = key.filePath,
         viewModel = viewModel,
         onNavigateBack = { topLevelBackStack.removeLast() },
-        onLyricsSelected = { lyricsText ->
-            onPendingLyricsSet(lyricsText)
-            topLevelBackStack.removeLast()
-        }
+        onLyricsSelected = { topLevelBackStack.removeLast() }
     )
 }
 
 @Composable
 private fun OnlineCoverSearchEntry(
     key: OnlineCoverSearch,
-    topLevelBackStack: TopLevelBackStack<NavKey>,
-    onPendingCoverArtSet: (ByteArray) -> Unit
+    topLevelBackStack: TopLevelBackStack<NavKey>
 ) {
     val viewModel = hiltViewModel<OnlineCoverSearchViewModel, OnlineCoverSearchViewModel.Factory>(
         creationCallback = { factory -> factory.create(key) }
@@ -933,17 +785,14 @@ private fun OnlineCoverSearchEntry(
         filePath = key.filePath,
         viewModel = viewModel,
         onNavigateBack = { topLevelBackStack.removeLast() },
-        onCoverSelected = { coverBytes ->
-            onPendingCoverArtSet(coverBytes)
-            topLevelBackStack.removeLast()
-        }
+        onCoverSelected = { topLevelBackStack.removeLast() }
     )
 }
 
 @Composable
 private fun LyricsSelectorEntry(key: LyricsSelector, topLevelBackStack: TopLevelBackStack<NavKey>) {
     val viewModel = hiltViewModel<LyricsSelectorViewModel, LyricsSelectorViewModel.Factory>(
-        key = key.filePath,
+        key = "lyrics-selector:${key.filePath}",
         creationCallback = { factory -> factory.create(key) }
     )
     LyricsSelectorScreen(
@@ -971,7 +820,7 @@ private fun LyricsSelectorEntry(key: LyricsSelector, topLevelBackStack: TopLevel
 @Composable
 private fun LyricsPosterEntry(key: LyricsPoster, topLevelBackStack: TopLevelBackStack<NavKey>) {
     val viewModel = hiltViewModel<LyricsPosterViewModel, LyricsPosterViewModel.Factory>(
-        key = key.filePath,
+        key = "lyrics-poster:${key.filePath}",
         creationCallback = { factory -> factory.create(key) }
     )
     LyricsPosterScreen(
@@ -1080,8 +929,8 @@ private fun isMainScreenKey(key: Any?): Boolean =
 
 // Uses SupportingPaneSceneStrategy.extraPane — NOT ListDetailSceneStrategy.extraPane, which
 // writes a different metadata key the supporting-pane strategy never reads (so the Online*
-// entries silently never grouped into a pane scene). The pane bounds spec is the theme's
-// default spatial spring, so pane motion follows the MotionScheme.
+// entries silently never grouped into a pane scene). The pane bounds spec is the app-level
+// page spatial spring, shared with route transitions and cover bounds.
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 private fun supportingPaneExtraMetadata(
     sceneKey: Any,

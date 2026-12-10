@@ -13,8 +13,11 @@ import coil3.SingletonImageLoader
 import com.voxly.core.util.CrashHandler
 import com.voxly.core.util.CrashReporter
 import com.voxly.core.util.FileLoggingTree
+import com.voxly.core.util.ForegroundTracker
+import com.voxly.core.util.FreezeSentinel
 import com.voxly.core.util.LogManager
-import com.voxly.core.util.MainThreadWatchdog
+import com.voxly.core.util.PerfLog
+import com.voxly.data.local.AudioFileScanner
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.SettingsDataStore
 import com.voxly.data.local.cover.CoverUriProvider
@@ -55,8 +58,13 @@ class MP3TagApplication : Application(), Configuration.Provider, SingletonImageL
     @Inject
     lateinit var coverPreloadManager: CoverPreloadManager
 
+    @Inject
+    lateinit var audioFileScanner: AudioFileScanner
+
     override fun onCreate() {
         super.onCreate()
+        // Perf probe (M1): process-start anchor for every later "Perf" trace line.
+        PerfLog.at("M1/app.onCreate")
         @OptIn(ExperimentalComposeApi::class)
         ComposeRuntimeFlags.isLinkBufferComposerEnabled = true
 
@@ -71,7 +79,8 @@ class MP3TagApplication : Application(), Configuration.Provider, SingletonImageL
         // from the previous run before MainActivity draws, so the report page can
         // replace the normal UI on cold start.
         Thread.setDefaultUncaughtExceptionHandler(CrashHandler(applicationContext))
-        MainThreadWatchdog(applicationContext).start()
+        ForegroundTracker.register(this)
+        FreezeSentinel(applicationContext).start()
         CrashReporter.checkPreviousExit(applicationContext)
 
         if (BuildConfig.DEBUG) {
@@ -84,7 +93,6 @@ class MP3TagApplication : Application(), Configuration.Provider, SingletonImageL
 
         warmUpCache()
         VoxlyImageLoader.getInstance(this)
-
         // Semi-automatic scanning layers (phased rollout):
         mediaStoreChangeWatcher.start()
 
@@ -92,6 +100,14 @@ class MP3TagApplication : Application(), Configuration.Provider, SingletonImageL
         // cache (reactively — driven by the unified display flows), so the first
         // entry to those tabs renders covers synchronously with no loading flash.
         coverPreloadManager.start()
+
+        // One-time repair for rows marked by the v19 album migration: re-reads them so a
+        // real ALBUM tag is restored (a file without a tag becomes "Unknown album").
+        applicationScope.launch {
+            val repaired = audioFileScanner.reReadStaleMetadata()
+            if (repaired > 0) PerfLog.at("M1/staleReRead.done", "repaired=$repaired")
+        }
+        PerfLog.at("M1/app.onCreate.done")
     }
 
     override val workManagerConfiguration: Configuration
@@ -128,12 +144,16 @@ class MP3TagApplication : Application(), Configuration.Provider, SingletonImageL
 
         fileLoggingTree = FileLoggingTree()
         Timber.plant(fileLoggingTree)
+        // Reports read the session log for their timeline — the flush hook must be wired
+        // so tails include in-flight (queued, not yet written) entries.
+        LogManager.attachFileLoggingTree(fileLoggingTree)
 
         if (LogManager.isLoggingEnabled) {
             fileLoggingTree.cleanupExcessLogs()
         }
 
         Timber.i("Application started - Version ${BuildConfig.VERSION_NAME}")
+        PerfLog.at("M1/logging.ready")
     }
 
     private suspend fun loadLoggingSettings() {
@@ -151,6 +171,7 @@ class MP3TagApplication : Application(), Configuration.Provider, SingletonImageL
         applicationScope.launch(Dispatchers.IO) {
             try {
                 musicLibraryCache.warmUp()
+                PerfLog.at("M1/cache.warmUp.done")
             } catch (e: Exception) {
                 Timber.w(e, "Failed to warm up music library cache")
             }

@@ -185,14 +185,18 @@ class CrashReporterTest {
     }
 
     @Test
-    fun `saveAnrReport writes anr file with all-thread stacks`() {
-        val file = CrashReporter.saveAnrReport(context, 5000L, "main tid=1 blocked\nother thread stack")
+    fun `saveStallReport writes anr file with honest stall info`() {
+        val file = CrashReporter.saveStallReport(context, 5000L, true, "Settings", "proc=100ms")
 
         assertNotNull(file)
         assertTrue(file!!.name.startsWith("anr_"))
         assertTrue(file.name.endsWith(".log"))
         val content = file.readText()
-        assertTrue(content.contains("other thread stack"))
+        // Honest label: detected in-app, system not confirmed → no thread dump that
+        // would show a recovered idle main thread.
+        assertTrue(content.contains("FreezeSentinel (system not confirmed)"))
+        assertTrue(content.contains("Route: Settings"))
+        assertTrue(content.contains("proc=100ms"))
     }
 
     @Test
@@ -206,5 +210,28 @@ class CrashReporterTest {
         assertNotNull(file)
         assertTrue(file!!.name.startsWith("crash_"))
         assertTrue(file.readText().contains("native crash"))
+    }
+
+    // ===================== log timeline windowing =====================
+
+    @Test
+    fun `windowLogLines keeps only lines around the event timestamp`() {
+        val base = 1_700_000_000_000L
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+        val line = { offsetMs: Long ->
+            "[${fmt.format(java.util.Date(base + offsetMs))}] [INFO] [Voxly       ] event $offsetMs"
+        }
+        val text = buildString {
+            appendLine(line(-60_000)) // 60s before — outside window
+            appendLine(line(-10_000)) // inside
+            appendLine(line(-5_000))
+            appendLine(line(0))      // the event itself
+            appendLine(line(60_000)) // 60s after — outside window
+        }
+
+        val windowed = CrashReporter.windowLogLines(text, base)
+
+        // 30s before .. 5s after → exactly the three middle lines.
+        assertEquals(listOf(line(-10_000), line(-5_000), line(0)), windowed)
     }
 }

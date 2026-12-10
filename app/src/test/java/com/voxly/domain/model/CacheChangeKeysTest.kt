@@ -5,7 +5,13 @@ import org.junit.Test
 
 class CacheChangeKeysTest {
 
-    private fun audioFile(artist: String?, artistId: Long? = null) = AudioFile(
+    private fun audioFile(
+        artist: String?,
+        artistId: Long? = null,
+        album: String? = null,
+        albumId: Long? = null,
+        albumArtist: String? = null
+    ) = AudioFile(
         path = "/storage/music/test.mp3",
         name = "test.mp3",
         size = 0L,
@@ -14,7 +20,8 @@ class CacheChangeKeysTest {
         bitrate = 0,
         sampleRate = 0,
         channels = 0,
-        metadata = AudioMetadata(artist = artist),
+        metadata = AudioMetadata(artist = artist, album = album, albumArtist = albumArtist),
+        mediaStoreAlbumId = albumId,
         mediaStoreArtistId = artistId
     )
 
@@ -75,6 +82,39 @@ class CacheChangeKeysTest {
         assertEquals(
             emptyList<String>(),
             CacheChangeKeys.extractArtistKeysWithSeparators(file, setOf("&"))
+        )
+    }
+
+    @Test
+    fun `album with MediaStore id groups by id`() {
+        val file = audioFile(artist = "A", album = "Album", albumId = 42L)
+
+        assertEquals("id:42", CacheChangeKeys.extractAlbumKey(file))
+    }
+
+    @Test
+    fun `album without MediaStore id groups by name and effective album artist`() {
+        val file = audioFile(artist = "A", album = "Album")
+
+        assertEquals("str:Album|A", CacheChangeKeys.extractAlbumKey(file))
+    }
+
+    @Test
+    fun `album artist wins over artist for the name-based key`() {
+        val file = audioFile(artist = "A", albumArtist = "AA", album = "Album")
+
+        assertEquals("str:Album|AA", CacheChangeKeys.extractAlbumKey(file))
+    }
+
+    @Test
+    fun `file without album falls into the single unknown-group key`() {
+        assertEquals(
+            CacheChangeKeys.UNKNOWN_ALBUM_KEY,
+            CacheChangeKeys.extractAlbumKey(audioFile(artist = "A", album = null))
+        )
+        assertEquals(
+            CacheChangeKeys.UNKNOWN_ALBUM_KEY,
+            CacheChangeKeys.extractAlbumKey(audioFile(artist = "A", album = "   "))
         )
     }
 }

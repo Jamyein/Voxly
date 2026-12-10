@@ -99,7 +99,10 @@ internal fun ArtistListItem(
                     contentDescription = null,
                     size = 48.dp,
                     modifier = Modifier.fillMaxSize(),
-                    clipShape = MaterialShapes.Sunny.toShape()
+                    clipShape = MaterialShapes.Sunny.toShape(),
+                    onSuccess = { result ->
+                        CoverTransitionBridge.publishSource(artist.coverPath, result.painter)
+                    }
                 )
                 // 封面连续性桥：pop 回列表时同步读详情页发布的 Painter（key = artist.coverPath，
                 // 与详情 HeroSection 的 coverPath 同源），盖住头像异步重加载的占位层。
@@ -203,7 +206,10 @@ internal fun ArtistGridItem(
                     contentDescription = null,
                     size = 200.dp,
                     modifier = Modifier.fillMaxSize(),
-                    clipShape = MaterialShapes.Sunny.toShape()
+                    clipShape = MaterialShapes.Sunny.toShape(),
+                    onSuccess = { result ->
+                        CoverTransitionBridge.publishSource(artist.coverPath, result.painter)
+                    }
                 )
                 // 封面连续性桥：pop 回网格时同步读详情页发布的 Painter（key = artist.coverPath），
                 // 盖住网格项异步重加载的 shimmer 占位层（浅色主题下呈白色遮罩闪烁）。

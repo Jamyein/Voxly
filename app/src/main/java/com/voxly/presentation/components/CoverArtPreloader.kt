@@ -25,7 +25,7 @@ private const val PRELOAD_BEHIND_DEFAULT = 2
 private const val PRELOAD_LIST_PX = 200
 
 /**
- * A cover source as resolved by the renderer: (filePath, mediaStoreAlbumId).
+ * A cover source as resolved by the renderer: (filePath, coverAlbumId).
  * Must match the (albumId, filePath) pair passed to [AlbumArtImage] so the
  * resolved URI — and thus the Coil memory-cache key — hits.
  */

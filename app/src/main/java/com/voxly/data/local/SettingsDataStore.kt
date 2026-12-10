@@ -52,7 +52,6 @@ class SettingsDataStore @Inject constructor(
             val SELECTED_DIRECTORY_URIS = stringPreferencesKey("selected_directory_uris")
             val APPLE_COUNTRY_CODE = stringPreferencesKey("apple_country_code")
             val FILE_BROWSER_ROOT_TAB = stringPreferencesKey("file_browser_root_tab")
-            val FLOATING_BOTTOM_NAV = booleanPreferencesKey("floating_bottom_nav_enabled")
         }
 
         object OnlineSearch {
@@ -218,7 +217,7 @@ class SettingsDataStore @Inject constructor(
      */
     val appleCountryCode: Flow<String> = context.settingsDataStore.data
         .map { preferences ->
-            preferences[Theme.APPLE_COUNTRY_CODE] ?: "us"
+            normalizeAppleCountry(preferences[Theme.APPLE_COUNTRY_CODE])
         }
 
     /**
@@ -342,7 +341,7 @@ class SettingsDataStore @Inject constructor(
         val lyricsPriority = parsePriority(preferences[SourcePriority.LYRICS], lyricsDefaultSourcePriority())
         val coverPriority = parsePriority(preferences[SourcePriority.COVER], defaultSourcePriority())
 
-        val appleCountryCode = preferences[Theme.APPLE_COUNTRY_CODE] ?: "us"
+        val appleCountryCode = normalizeAppleCountry(preferences[Theme.APPLE_COUNTRY_CODE])
 
         // Build metadata sources
         val metadataSources = metadataPriority.mapIndexed { index, sourceId ->
@@ -539,7 +538,7 @@ class SettingsDataStore @Inject constructor(
 
     suspend fun setAppleCountryCode(code: String) {
         context.settingsDataStore.edit { preferences ->
-            preferences[Theme.APPLE_COUNTRY_CODE] = code.lowercase().ifBlank { "us" }
+            preferences[Theme.APPLE_COUNTRY_CODE] = normalizeAppleCountry(code)
         }
     }
 
@@ -555,6 +554,22 @@ class SettingsDataStore @Inject constructor(
 
     private fun normalizeOnlineSearchLimit(limit: Int): Int {
         return if (limit <= 0) 0 else limit.coerceIn(5, 200)
+    }
+
+    /**
+     * Apple Search API storefront (lowercase ISO country code).
+     *
+     * `cn` was removed from the picker: from this network the CN storefront returns
+     * zero results for every query (even international catalogues), so a persisted
+     * legacy value is normalized to `hk`. Blank falls back to `us`.
+     */
+    private fun normalizeAppleCountry(code: String?): String {
+        val normalized = code?.trim()?.lowercase().orEmpty()
+        return when {
+            normalized.isEmpty() -> "us"
+            normalized == "cn" -> "hk"
+            else -> normalized
+        }
     }
 
     /** Per-source search-limit legacy key, or null for unknown source ids. */
@@ -917,31 +932,11 @@ class SettingsDataStore @Inject constructor(
         }
 
     /**
-     * Floating bottom navigation bar preference flow.
-     * When enabled, the bottom NavigationBar uses the M3E floating toolbar style:
-     * pill-shaped rounded container, horizontal margins, floating above the gesture-nav
-     * inset, with tonal elevation and surfaceContainer color.
-     */
-    val floatingBottomNavEnabled: Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences ->
-            preferences[Theme.FLOATING_BOTTOM_NAV] ?: false
-        }
-
-    /**
      * Save file browser root tab preference
      */
     suspend fun setFileBrowserRootTab(tab: String) {
         context.settingsDataStore.edit { preferences ->
             preferences[Theme.FILE_BROWSER_ROOT_TAB] = tab
-        }
-    }
-
-    /**
-     * Save floating bottom navigation bar preference
-     */
-    suspend fun setFloatingBottomNavEnabled(enabled: Boolean) {
-        context.settingsDataStore.edit { preferences ->
-            preferences[Theme.FLOATING_BOTTOM_NAV] = enabled
         }
     }
 

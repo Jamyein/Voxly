@@ -36,10 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -59,7 +55,6 @@ import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.theme.ExpressiveAnimations
 import com.voxly.presentation.theme.emphasizedTitleMedium
 import com.voxly.presentation.viewmodel.OnlineLyricsSearchViewModel
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -67,7 +62,7 @@ fun OnlineLyricsSearchScreen(
     filePath: String,
     viewModel: OnlineLyricsSearchViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit,
-    onLyricsSelected: (String) -> Unit
+    onLyricsSelected: () -> Unit
 ) {
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle(initialValue = null)
@@ -76,10 +71,6 @@ fun OnlineLyricsSearchScreen(
     val searchTitle by viewModel.searchTitle.collectAsStateWithLifecycle()
     val searchArtist by viewModel.searchArtist.collectAsStateWithLifecycle()
     val searchAlbum by viewModel.searchAlbum.collectAsStateWithLifecycle()
-
-    var isFetchingLyrics by remember { mutableStateOf(false) }
-    var fetchingItemId by remember { mutableStateOf<Long?>(null) }
-    val coroutineScope = rememberCoroutineScope()
 
     // Start search on screen load
     LaunchedEffect(filePath) {
@@ -129,16 +120,16 @@ fun OnlineLyricsSearchScreen(
             )
         }
     ) { innerPadding ->
-        // Edge-to-edge convention: top from the Scaffold, bottom = explicit nav-bar inset.
+        // Edge-to-edge convention: top-bar inset via contentPadding (flush, no decorative
+        // gap — it would render in the same background color as the bar); bottom = 16dp
+        // gap + nav-bar inset, single-applied in contentPadding.
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding(),
-                bottom = navBarsBottomInset(),
-                start = 0.dp,
-                end = 0.dp
+                bottom = 16.dp + navBarsBottomInset()
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -216,18 +207,9 @@ fun OnlineLyricsSearchScreen(
                      // 行入场交给 pane 过渡；不逐行动画，避免滚动回显时重播。
                      LyricsResultItem(
                         item = item,
-                        isLoading = isFetchingLyrics && fetchingItemId == item.id,
                         onClick = {
-                            isFetchingLyrics = true
-                            fetchingItemId = item.id
-                            coroutineScope.launch {
-                                val lyricsText = viewModel.getLyricsContent(item)
-                                isFetchingLyrics = false
-                                fetchingItemId = null
-                                if (lyricsText != null) {
-                                    onLyricsSelected(lyricsText)
-                                }
-                            }
+                            viewModel.selectLyrics(item)
+                            onLyricsSelected()
                         }
                     )
                 }
@@ -240,7 +222,6 @@ fun OnlineLyricsSearchScreen(
 @Composable
 private fun LyricsResultItem(
     item: OnlineLyricsResult,
-    isLoading: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -269,14 +250,8 @@ private fun LyricsResultItem(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                // Loading indicator
-                if (isLoading) {
-                    LoadingIndicator(
-                        modifier = Modifier.height(20.dp).padding(start = 8.dp)
-                    )
-                }
                 // LRC 标签使用 tertiary 颜色
-                if (item.hasSyncedLyrics && !isLoading) {
+                if (item.hasSyncedLyrics) {
                     SourceTag(text = "LRC")
                 }
             }

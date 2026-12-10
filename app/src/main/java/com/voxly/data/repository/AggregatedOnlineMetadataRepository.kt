@@ -20,6 +20,7 @@ import com.voxly.domain.util.OnlineSearchSorter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -27,13 +28,22 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "AggregatedMetadata"
+
+/** Hard per-source network budget; one slow provider must not hold the search open. */
+private const val SOURCE_TIMEOUT_MS = 8_000L
+
+/** Upper bound for waiting on the first real settings emission. */
+private const val SETTINGS_WAIT_MS = 2_000L
 
 /**
  * Aggregated repository that combines multiple online metadata sources.
@@ -195,10 +205,13 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
     ): Flow<OnlineSourceResult> = callbackFlow {
         val settings = getOnlineSourceSettings()
 
-        val useITunes = settings.enableITunes && (preferredSource == DataSource.ITUNES || preferredSource == DataSource.BOTH)
-        val useQQMusic = settings.enableQQMusic && (preferredSource == DataSource.QQ_MUSIC || preferredSource == DataSource.BOTH)
-        val useNetease = settings.enableNetease && (preferredSource == DataSource.NETEASE || preferredSource == DataSource.BOTH)
-        val useMusicBrainz = settings.enableMusicBrainz && (preferredSource == DataSource.MUSICBRAINZ || preferredSource == DataSource.BOTH)
+        // Only the user's per-source enable switches decide what is queried. The
+        // internal `preferredSource` (set by details/cover operations) must not
+        // silently shrink the search to a single source.
+        val useITunes = settings.enableITunes
+        val useQQMusic = settings.enableQQMusic
+        val useNetease = settings.enableNetease
+        val useMusicBrainz = settings.enableMusicBrainz
 
         if (!useITunes && !useQQMusic && !useNetease && !useMusicBrainz) {
             trySend(OnlineSourceResult.Error(OnlineSource.UNKNOWN, "No metadata sources enabled"))
@@ -209,29 +222,45 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
         supervisorScope {
             if (useITunes) {
                 launch {
-                    itunesMetadataRepository.searchByArtistAlbumFlow(artist, album, settings.getSourceLimit("iTunes"))
-                        .collect { result -> trySend(result) }
+                    launchSource(
+                        OnlineSource.ITUNES,
+                        itunesMetadataRepository.searchByArtistAlbumFlow(
+                            artist, album, settings.getSourceLimit("iTunes")
+                        )
+                    ) { trySend(it) }
                 }
             }
 
             if (useQQMusic) {
                 launch {
-                    qqMusicMetadataRepository.searchByArtistAlbumFlow(artist, album, settings.getSourceLimit("QQ Music"))
-                        .collect { result -> trySend(result) }
+                    launchSource(
+                        OnlineSource.QQ_MUSIC,
+                        qqMusicMetadataRepository.searchByArtistAlbumFlow(
+                            artist, album, settings.getSourceLimit("QQ Music")
+                        )
+                    ) { trySend(it) }
                 }
             }
 
             if (useNetease) {
                 launch {
-                    netEaseMetadataRepository.searchByArtistAlbumFlow(artist, album, settings.getSourceLimit("NetEase"))
-                        .collect { result -> trySend(result) }
+                    launchSource(
+                        OnlineSource.NETEASE,
+                        netEaseMetadataRepository.searchByArtistAlbumFlow(
+                            artist, album, settings.getSourceLimit("NetEase")
+                        )
+                    ) { trySend(it) }
                 }
             }
 
             if (useMusicBrainz) {
                 launch {
-                    musicBrainzMetadataRepository.searchByArtistAlbumFlow(artist, album, settings.getSourceLimit("MusicBrainz"))
-                        .collect { result -> trySend(result) }
+                    launchSource(
+                        OnlineSource.MUSICBRAINZ,
+                        musicBrainzMetadataRepository.searchByArtistAlbumFlow(
+                            artist, album, settings.getSourceLimit("MusicBrainz")
+                        )
+                    ) { trySend(it) }
                 }
             }
         }
@@ -345,10 +374,11 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
         val settings = getOnlineSourceSettings()
         Timber.i("searchByTrackFlow: title='$title', artist='$artist'")
 
-        val useITunes = settings.enableITunes && (preferredSource == DataSource.ITUNES || preferredSource == DataSource.BOTH)
-        val useQQMusic = settings.enableQQMusic && (preferredSource == DataSource.QQ_MUSIC || preferredSource == DataSource.BOTH)
-        val useNetease = settings.enableNetease && (preferredSource == DataSource.NETEASE || preferredSource == DataSource.BOTH)
-        val useMusicBrainz = settings.enableMusicBrainz && (preferredSource == DataSource.MUSICBRAINZ || preferredSource == DataSource.BOTH)
+        // Query every source the user enabled; see searchByArtistAlbumFlow.
+        val useITunes = settings.enableITunes
+        val useQQMusic = settings.enableQQMusic
+        val useNetease = settings.enableNetease
+        val useMusicBrainz = settings.enableMusicBrainz
 
         if (!useITunes && !useQQMusic && !useNetease && !useMusicBrainz) {
             trySend(OnlineSourceResult.Error(OnlineSource.UNKNOWN, "No metadata sources enabled"))
@@ -359,29 +389,45 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
         supervisorScope {
             if (useITunes) {
                 launch {
-                    itunesMetadataRepository.searchByTrackFlow(title, artist, settings.getSourceLimit("iTunes"))
-                        .collect { result -> trySend(result) }
+                    launchSource(
+                        OnlineSource.ITUNES,
+                        itunesMetadataRepository.searchByTrackFlow(
+                            title, artist, settings.getSourceLimit("iTunes")
+                        )
+                    ) { trySend(it) }
                 }
             }
 
             if (useQQMusic) {
                 launch {
-                    qqMusicMetadataRepository.searchByTrackFlow(title, artist, settings.getSourceLimit("QQ Music"))
-                        .collect { result -> trySend(result) }
+                    launchSource(
+                        OnlineSource.QQ_MUSIC,
+                        qqMusicMetadataRepository.searchByTrackFlow(
+                            title, artist, settings.getSourceLimit("QQ Music")
+                        )
+                    ) { trySend(it) }
                 }
             }
 
             if (useNetease) {
                 launch {
-                    netEaseMetadataRepository.searchByTrackFlow(title, artist, settings.getSourceLimit("NetEase"))
-                        .collect { result -> trySend(result) }
+                    launchSource(
+                        OnlineSource.NETEASE,
+                        netEaseMetadataRepository.searchByTrackFlow(
+                            title, artist, settings.getSourceLimit("NetEase")
+                        )
+                    ) { trySend(it) }
                 }
             }
 
             if (useMusicBrainz) {
                 launch {
-                    musicBrainzMetadataRepository.searchByTrackFlow(title, artist, settings.getSourceLimit("MusicBrainz"))
-                        .collect { result -> trySend(result) }
+                    launchSource(
+                        OnlineSource.MUSICBRAINZ,
+                        musicBrainzMetadataRepository.searchByTrackFlow(
+                            title, artist, settings.getSourceLimit("MusicBrainz")
+                        )
+                    ) { trySend(it) }
                 }
             }
         }
@@ -818,8 +864,61 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
         }
     }
 
+    /**
+     * Collects one source flow with a hard [SOURCE_TIMEOUT_MS] budget so a single
+     * slow provider can never hold the whole search open. The concrete source flow
+     * already reports its own network errors; this only adds the timeout case.
+     */
+    private suspend fun launchSource(
+        source: OnlineSource,
+        flow: Flow<OnlineSourceResult>,
+        send: (OnlineSourceResult) -> Unit
+    ) {
+        try {
+            withTimeout(SOURCE_TIMEOUT_MS) { flow.collect { result -> send(result) } }
+        } catch (e: TimeoutCancellationException) {
+            Timber.w("Online source $source exceeded ${SOURCE_TIMEOUT_MS}ms")
+            send(OnlineSourceResult.Error(source, "请求超时，请重试"))
+            send(OnlineSourceResult.SourceCompleted(source))
+        }
+    }
+
+    /**
+     * Release details from one explicit source.
+     *
+     * The selection flow knows the source of the row the user tapped, so it does not
+     * have to write the singleton-wide [preferredSource] and race other operations.
+     */
+    suspend fun getReleaseDetailsForSource(
+        source: OnlineSource,
+        releaseId: String
+    ): Result<OnlineReleaseDetails> = when (source) {
+        OnlineSource.MUSICBRAINZ -> musicBrainzStrategy.getReleaseDetails(releaseId)
+        OnlineSource.ITUNES -> iTunesStrategy.getReleaseDetails(releaseId)
+        OnlineSource.NETEASE -> netEaseStrategy.getReleaseDetails(releaseId)
+        OnlineSource.QQ_MUSIC -> qqMusicStrategy.getReleaseDetails(releaseId)
+        OnlineSource.UNKNOWN -> getReleaseDetails(releaseId)
+    }
+
+    /** Cover art from one explicit source (same rationale as [getReleaseDetailsForSource]). */
+    suspend fun getCoverArtForSource(
+        source: OnlineSource,
+        releaseId: String
+    ): Result<ByteArray?> = when (source) {
+        OnlineSource.MUSICBRAINZ -> musicBrainzStrategy.getCoverArt(releaseId)
+        OnlineSource.ITUNES -> iTunesStrategy.getCoverArt(releaseId)
+        OnlineSource.NETEASE -> netEaseStrategy.getCoverArt(releaseId)
+        OnlineSource.QQ_MUSIC -> qqMusicStrategy.getCoverArt(releaseId)
+        OnlineSource.UNKNOWN -> getCoverArt(releaseId)
+    }
+
     private suspend fun getOnlineSourceSettings(): OnlineSourceSettings {
-        return settingsFlow.value
+        // `settingsFlow` starts as EMPTY (all sources disabled). A search fired right
+        // after this singleton is created would otherwise be rejected with "no sources
+        // enabled" before DataStore's first emission. Wait briefly for the real config.
+        return withTimeoutOrNull(SETTINGS_WAIT_MS) {
+            settingsFlow.first { it != OnlineSourceSettings.EMPTY }
+        } ?: settingsFlow.value
     }
 
     private fun <T> applyLimit(list: List<T>, limit: Int): List<T> {

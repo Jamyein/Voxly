@@ -53,6 +53,16 @@ interface AudioRepository {
     suspend fun readMetadata(filePath: String): Result<AudioMetadata>
 
     /**
+     * Reads only the file's own tags (TagLib, bypassing the Room cache and any
+     * MediaStore fallback). This is the editable source of truth: MediaStore
+     * synthesizes ALBUM from the parent folder name, and legacy cache rows may
+     * still hold those values.
+     *
+     * @return tag metadata, or null when the file cannot be parsed
+     */
+    suspend fun readTagMetadata(filePath: String): AudioMetadata?
+
+    /**
      * Updates metadata for an audio file.
      * @param filePath The path to the audio file
      * @param metadata The new metadata to save
@@ -314,7 +324,12 @@ data class OnlineRelease(
     val comment: String? = null,
     val genre: String? = null,
     val albumArtist: String? = null,
-    val lyrics: String? = null
+    val lyrics: String? = null,
+    /**
+     * Album/release id used for detail lookups when [id] is a track id (iTunes
+     * `collectionId`, MusicBrainz release id, …). Null when unknown.
+     */
+    val releaseId: String? = null
 )
 
 

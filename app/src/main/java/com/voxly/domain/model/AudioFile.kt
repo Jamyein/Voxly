@@ -40,14 +40,28 @@ data class AudioFile(
     /**
      * Returns the album art URI for fast thumbnail loading via MediaStore.
      * Use this with Coil/Glide for efficient image loading without file parsing.
-     * 
+     *
+     * Only available when the album is a real tag ([coverAlbumId]); files without an
+     * album tag would otherwise borrow the folder-name-derived album artwork.
+     *
      * @return Uri for album art, or null if no album ID available
      */
     fun getAlbumArtUri(): Uri? {
-        return mediaStoreAlbumId?.let { albumId ->
+        return coverAlbumId?.let { albumId ->
             Uri.withAppendedPath(MEDIA_STORE_ALBUM_ART_URI, albumId.toString())
         }
     }
+
+    /**
+     * MediaStore album id that may be used as a cover source.
+     *
+     * MediaStore synthesizes `ALBUM` (and therefore groups the album) from the parent
+     * folder name for files without an album tag, so its album artwork is shared by
+     * unrelated songs. Only trust the album id when the album is a real tag; otherwise
+     * cover resolution must fall back to the folder cover / embedded picture.
+     */
+    val coverAlbumId: Long?
+        get() = mediaStoreAlbumId?.takeIf { it > 0 && !metadata.album.isNullOrBlank() }
 
     /**
      * Returns a human-readable duration string.

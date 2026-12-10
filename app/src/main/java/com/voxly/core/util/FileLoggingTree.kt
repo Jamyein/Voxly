@@ -238,6 +238,31 @@ class FileLoggingTree : Timber.Tree() {
         }
     }
 
+    /**
+     * Drains the in-flight write queue to disk on the calling thread. Used by the crash
+     * handler / stall reporter BEFORE reading the log tail, so the report's context window
+     * includes the entries that were still queued (the async executor hadn't flushed them).
+     * Safe to call from the dying thread: [isDraining] keeps the executor out, and each
+     * entry is polled exactly once.
+     */
+    fun flushSynchronously() {
+        if (!isDraining.compareAndSet(false, true)) {
+            // Executor is mid-drain — it will finish every queued entry; nothing to force.
+            return
+        }
+        try {
+            while (true) {
+                val entry = writeQueue.poll() ?: break
+                writeToFile(entry)
+            }
+        } finally {
+            isDraining.set(false)
+            if (writeQueue.isNotEmpty()) {
+                scheduleDrain()
+            }
+        }
+    }
+
     fun shutdown() {
         executor.shutdown()
     }

@@ -25,10 +25,8 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
@@ -43,7 +41,6 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +57,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import timber.log.Timber
 import com.voxly.R
 import com.voxly.core.util.Constants
 import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
@@ -78,6 +74,7 @@ import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.openMetadataFor
 import com.voxly.presentation.viewmodel.AlbumDetailViewModel
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
+import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
 import com.voxly.presentation.theme.rememberSharedElementTitleBoundsTransform
 import com.voxly.presentation.icons.AppIcon
@@ -190,22 +187,18 @@ fun AlbumDetailScreen(
             ) {
                 // Album Hero Section: Cover + Info
                 item {
-                    // Reverse parallax: cover moves UP slower than scroll (immersive effect)
-                    val parallaxOffset by remember {
-                        derivedStateOf {
-                            if (listState.firstVisibleItemIndex == 0) {
-                                -listState.firstVisibleItemScrollOffset * 0.3f
-                            } else {
-                                0f
-                            }
-                        }
-                    }
-                    
+                    // Reverse parallax: cover moves UP slower than scroll (immersive effect).
+                    // Read scroll state inside graphicsLayer so it only invalidates the layer,
+                    // never recomposes the hero Column on every scroll pixel.
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationY = parallaxOffset
+                                translationY = if (listState.firstVisibleItemIndex == 0) {
+                                    -listState.firstVisibleItemScrollOffset * 0.3f
+                                } else {
+                                    0f
+                                }
                             },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -217,7 +210,6 @@ fun AlbumDetailScreen(
                         val firstFile = files.firstOrNull()
                         val albumCoverKey = createAlbumCoverSharedElementKey(albumName, albumArtist)
                         val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
-                        Timber.d("AlbumDetailScreen: canUseSharedTransition=$canUseSharedTransition, key=$albumCoverKey, albumName=$albumName")
                         // Pre-resolve MediaStore URI from navigation key for immediate display.
                         // This ensures AlbumArtImage has a non-null model on the first frame,
                         // enabling Coil to find the list page's cached bitmap via memoryCacheKey.
@@ -229,51 +221,50 @@ fun AlbumDetailScreen(
                                 )
                             } else null
                         }
-                        // 封面圆角随共享过渡的 bounds 弹簧同步渐变（Level 2 目标端）：
-                        // push 时从列表端 12dp 圆角渐变到详情端 28dp。transition.animateFloat 与
-                        // bounds 动画挂在同一个 AnimatedVisibilityScope 过渡上（bounds 是它的子过渡），
-                        // 同源同 spec → 帧同步，无相位误差。
-                        val coverShape = if (canUseSharedTransition) {
-                            val corner by animatedVisibilityScope.transition.animateFloat(
-                                transitionSpec = { MaterialTheme.motionScheme.defaultSpatialSpec() },
-                                label = "albumDetailCoverCornerMorph",
-                                targetValueByState = { state ->
-                                    if (state == EnterExitState.Visible) 28f else 12f
-                                }
-                            )
-                            RoundedCornerShape(corner.dp)
-                        } else {
-                            MaterialTheme.shapes.extraLarge
+                        val settledCoverShape = RoundedCornerShape(28.dp)
+                        // 首帧复用网格瓦片已解码的 Painter，原图就绪后自动切换。
+                        val handoffPainter = remember(initialCoverPath) {
+                            CoverTransitionBridge.takeSource(initialCoverPath)
                         }
                         Box(
-                            modifier = if (canUseSharedTransition) {
-                                with(sharedTransitionScope) {
-                                    Modifier
-                                        .size(AlbumCoverDecodeSize)
-                                        .aspectRatio(1f)
-                                        .sharedElement(
-                                            rememberSharedContentState(key = albumCoverKey),
-                                            animatedVisibilityScope = animatedVisibilityScope,
-                                            boundsTransform = rememberSharedElementBoundsTransform()
-                                        )
-                                }
-                            } else {
-                                Modifier
-                            }
+                            modifier = Modifier
                                 .size(AlbumCoverDecodeSize)
                                 .aspectRatio(1f)
-                                .shadow(8.dp, shape = coverShape)
-                                .clip(coverShape)
+                                // Settled shadow/clip stay outside the recorded shared element so
+                                // the target-only shadow never flashes into the overlay on pop.
+                                .shadow(8.dp, shape = settledCoverShape)
+                                .clip(settledCoverShape)
+                                .then(
+                                    if (canUseSharedTransition) {
+                                        // The detail endpoint owns the inverse 28→12 morph. The
+                                        // row-local clip is 12→28, so it must not be reused here.
+                                        val detailCoverClip = rememberCornerMorphOverlayClip(
+                                            transition = animatedVisibilityScope.transition,
+                                            settledCornerDp = 28f,
+                                            targetCornerDp = 12f,
+                                            useLocalClip = false,
+                                        )
+                                        with(sharedTransitionScope) {
+                                            Modifier.sharedElement(
+                                                rememberSharedContentState(key = albumCoverKey),
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                boundsTransform = rememberSharedElementBoundsTransform(),
+                                                clipInOverlayDuringTransition = detailCoverClip,
+                                            )
+                                        }
+                                    } else Modifier
+                                )
                         ) {
                             AlbumArtImage(
                                 filePath = coverPath ?: firstFile?.path ?: initialCoverPath,
-                                albumId = (firstFile?.mediaStoreAlbumId).takeIf { it != null && it > 0 }
+                                albumId = (firstFile?.coverAlbumId).takeIf { it != null && it > 0 }
                                     ?: initialCoverAlbumId,
                                 contentDescription = stringResource(R.string.album_cover),
                                 size = AlbumCoverDecodeSize,
                                 modifier = Modifier.fillMaxSize(),
                                 preResolvedUri = quickCoverUri,
-                                clipShape = coverShape,
+                                clipShape = settledCoverShape,
+                                handoffPainter = handoffPainter,
                                 // The shared memory cache already hands back the list page's decoded
                                 // bitmap on the first frame — a crossfade on top of the shared-element
                                 // bounds morph is just a second simultaneous animation (frame cost).
@@ -295,7 +286,7 @@ fun AlbumDetailScreen(
                         val albumTitleKey = createAlbumTitleSharedElementKey(albumName, albumArtist)
                         val albumArtistKey = albumArtist?.let { createAlbumArtistTextSharedElementKey(albumName, albumArtist) }
                         Text(
-                            text = albumNameState,
+                            text = albumDisplayName(albumNameState),
                             style = MaterialTheme.typography.headlineSmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,

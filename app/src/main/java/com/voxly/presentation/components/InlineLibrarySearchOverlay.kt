@@ -1,113 +1,82 @@
 package com.voxly.presentation.components
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExpandedDockedSearchBarWithGap
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SearchBarValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberSearchBarWithGapState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.R
 import com.voxly.domain.model.AudioFile
-import com.voxly.presentation.theme.ExpressiveAnimations
 import com.voxly.presentation.viewmodel.LibraryScanViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 /**
- * Inline library search: a docked search view that drops in BELOW the screen's top bar
- * (replaces the old ModalBottomSheet search).
+ * Inline library search built on the official M3 search-view components.
+ *
+ * [SearchBar] is the collapsed pill and the animation anchor; [ExpandedDockedSearchBarWithGap]
+ * opens a drop-down with the results at every width, so search never takes over the whole
+ * screen. Colors, shapes and motion are the official M3 Expressive docked preset: a 2dp gap
+ * above the drop-down and a scrim behind it.
  *
  * Single search path — self-wires [LibraryScanViewModel.searchFiles] (the unified,
  * filter-respecting, async library search), same as every other entry point. The caller
  * places this in the screen's content area below the top bar (e.g.
- * `Modifier.matchParentSize()` inside the content Box); when [visible] it covers that
- * area with a search field + results list. The top bar stays visible and untouched (the
- * caller may force it expanded via `scrollBehavior.state.heightOffset = 0f` so the panel
- * position is stable).
+ * `Modifier.matchParentSize()`); when [visible] the collapsed bar appears there and expands.
  *
- * Layout (per the M3 search-view "docked" pattern): a scrim dims the library behind the
- * panel (so context stays visible — no more opaque full-page cover), and the panel is a
- * rounded-corner sheet (`surfaceContainerHigh`, 28dp top corners) that is centered and
- * capped at 640dp on wide screens. While open, the bottom navigation bar is pinned away
- * via [BottomBarVisibilityController.hide] so the results get the full content height;
- * it is restored on close.
- *
- * Closing: [onDismiss] is also triggered by the system back button while [visible].
- * State (query/results) resets on every open; the field auto-focuses and brings up the
- * IME.
- *
- * Motion (see [ExpressiveAnimations]): the scrim fades in first, the panel then drops
- * with the scheme's default spring, and result rows stagger in per index. Search bar
- * style follows ReadYou's flow-page search: a lifted pill (CircleShape + tonal elevation)
- * hosting a transparent TextField, a Search icon on the left, and a trailing action that
- * crossfades between "clear query" (while typing) and "close" (while empty).
+ * Closing: the bar's back arrow, the popup's back gesture and outside taps all collapse the
+ * bar; the collapsed state is reported to the host through [onDismiss], so the caller keeps
+ * owning the open/closed flag. State (query/results) resets on every open.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun InlineLibrarySearchOverlay(
     visible: Boolean,
@@ -116,18 +85,21 @@ fun InlineLibrarySearchOverlay(
     modifier: Modifier = Modifier,
 ) {
     val scanViewModel: LibraryScanViewModel = hiltViewModel()
+    val searchBarState = rememberSearchBarWithGapState()
+    val textFieldState = rememberTextFieldState()
+    val scope = rememberCoroutineScope()
 
-    var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<AudioFile>>(emptyList()) }
     var searchCompleted by remember { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
+
+    // Result clicks collapse the bar first, so a double tap cannot navigate twice.
+    var navigating by remember { mutableStateOf(false) }
+
+    val query = textFieldState.text.toString()
 
     // Debounced query — 250ms after the last keystroke. A single character is
     // enough to search (CJK single-char titles/artists must be findable).
-    val debouncedQuery by produceState(
-        initialValue = "",
-        key1 = query
-    ) {
+    val debouncedQuery by produceState(initialValue = "", key1 = query) {
         if (query.isEmpty()) {
             value = ""
             return@produceState
@@ -149,304 +121,248 @@ fun InlineLibrarySearchOverlay(
         }
     }
 
-    // Fresh search + auto-focus + keyboard on every open; pin the bottom bar away while
-    // the search view owns the screen, restore it on close.
-    val bottomBarController = LocalBottomBarVisibilityController.current
-    val focusManager = LocalFocusManager.current
+    // Fresh search on every open. The frame wait lets the collapsed bar lay out first, so
+    // the expanded view animates out of its real bounds instead of the fallback box.
+    var wasExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(visible) {
         if (visible) {
-            query = ""
+            textFieldState.clearText()
             results = emptyList()
             searchCompleted = false
-            bottomBarController.hide()
+            navigating = false
             withFrameNanos { }
-            focusRequester.requestFocus()
+            searchBarState.animateToExpanded()
         } else {
-            // Clear focus the moment the search closes so the IME dismisses immediately,
-            // not after the panel's exit animation finishes (the field stays composed — and
-            // focused — for the whole slide-out otherwise, delaying the keyboard hide).
-            focusManager.clearFocus()
-            bottomBarController.show()
+            // The host closed us (or a result was clicked): drop any expanded state so the
+            // next open starts from the collapsed bar and does not re-report a dismissal.
+            wasExpanded = false
+            searchBarState.snapTo(0f)
         }
     }
 
-    // If this composable leaves composition while open (tab switch), restore the bar.
-    DisposableEffect(Unit) {
-        onDispose { bottomBarController.show() }
+    // The component collapses itself (back arrow / back gesture / scrim tap). Report that
+    // once, so the host can clear its flag; the host driving `visible = false` stays silent.
+    LaunchedEffect(searchBarState.currentValue) {
+        when (searchBarState.currentValue) {
+            SearchBarValue.Expanded -> wasExpanded = true
+            SearchBarValue.Collapsed -> if (wasExpanded) {
+                wasExpanded = false
+                onDismiss()
+            }
+        }
     }
 
-    // System back closes the search first, before navigating.
-    BackHandler(enabled = visible) { onDismiss() }
+    if (!visible) return
 
-    val scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)
+    val inputField: @Composable () -> Unit = {
+        SearchBarDefaults.InputField(
+            textFieldState = textFieldState,
+            searchBarState = searchBarState,
+            // Live results: the keyboard's search key collapses the bar, like the official sample.
+            onSearch = { scope.launch { searchBarState.animateToCollapsed() } },
+            placeholder = {
+                Text(
+                    modifier = Modifier.clearAndSetSemantics {},
+                    text = stringResource(R.string.file_search_hint),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingIcon = {
+                if (searchBarState.currentValue == SearchBarValue.Expanded) {
+                    IconButton(onClick = { scope.launch { searchBarState.animateToCollapsed() } }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.close_search),
+                        )
+                    }
+                } else {
+                    Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
+                }
+            },
+            trailingIcon = {
+                if (textFieldState.text.isNotEmpty()) {
+                    IconButton(onClick = { textFieldState.clearText() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.search_clear_query),
+                        )
+                    }
+                }
+            },
+        )
+    }
 
     Box(modifier = modifier) {
-        // Scrim — fades in ahead of the panel so the library reads as dimmed context,
-        // not a covered page. Tapping it dismisses (standard search-view behavior); it
-        // also doubles as the touch-through guard for the dimmed gutters on wide screens.
-        AnimatedVisibility(
-            visible = visible,
-            enter = ExpressiveAnimations.searchScrimEnter(),
-            exit = ExpressiveAnimations.searchScrimExit(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(scrimColor)
-                    .clickable(onClick = onDismiss)
+        SearchBar(
+            state = searchBarState,
+            inputField = inputField,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .widthIn(max = 640.dp)
+                .fillMaxWidth(),
+        )
+
+        val content: @Composable ColumnScope.() -> Unit = {
+            SearchResults(
+                results = results,
+                query = query,
+                searchCompleted = searchCompleted,
+                // Collapse first, then navigate — the results list should not vanish mid-tap.
+                onFileClick = { audioFile ->
+                    if (!navigating) {
+                        navigating = true
+                        scope.launch {
+                            searchBarState.animateToCollapsed()
+                            onFileClick(audioFile)
+                        }
+                    }
+                },
             )
         }
 
-        // Panel — rounded docked sheet. Full height, capped width (640dp) and centered on
-        // expanded windows so the search view never stretches across a tablet.
-        AnimatedVisibility(
-            visible = visible,
-            enter = ExpressiveAnimations.searchPanelEnter(),
-            exit = ExpressiveAnimations.searchPanelExit(),
-        ) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                Surface(
-                    modifier = Modifier
-                        .widthIn(max = 640.dp)
-                        .fillMaxSize()
-                        // Touch-through guard: this sheet visually covers the whole content
-                        // area but a plain Surface is NOT a hit-test target, so taps/scrolls
-                        // on its empty areas (below the results, around the search bar) used
-                        // to fall through to the library list beneath. Consume at the MAIN
-                        // pass — the sheet's own interactive content (search bar, result
-                        // items) is a CHILD whose subtree processes before this root's Main,
-                        // so typing/tapping results keep working, while everything BELOW
-                        // (including the scrim) sees the event as consumed.
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent(PointerEventPass.Main)
-                                        .changes.forEach { it.consume() }
-                                }
-                            }
-                        },
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 3.dp,
-                    shadowElevation = 8.dp,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .imePadding()
-                    ) {
-                        SearchBar(
-                            query = query,
-                            onQueryChange = { query = it },
-                            onDismiss = onDismiss,
-                            focusRequester = focusRequester,
-                        )
+        ExpandedDockedSearchBarWithGap(
+            state = searchBarState,
+            inputField = inputField,
+            content = content,
+        )
+    }
+}
 
-                        // Search results / states
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            when {
-                                results.isNotEmpty() -> {
-                                    LazyColumn(
-                                        modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        contentPadding = libraryContentPadding(bottomGap = 24.dp)
-                                    ) {
-                                        itemsIndexed(results, key = { _, af -> af.path }) { index, audioFile ->
-                                            // Staggered entrance per row; animateItem keeps
-                                            // placement smooth when the result set reorders.
-                                            androidx.compose.animation.AnimatedVisibility(
-                                                visible = true,
-                                                enter = ExpressiveAnimations.searchResultEnter(index),
-                                                modifier = Modifier.animateItem()
-                                            ) {
-                                                SearchResultItem(
-                                                    audioFile = audioFile,
-                                                    query = query,
-                                                    onClick = { onFileClick(audioFile) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                debouncedQuery.isNotEmpty() && searchCompleted -> {
-                                    SearchStateHint(
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SearchOff,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .alpha(0.5f)
-                                            )
-                                        },
-                                        text = stringResource(R.string.file_search_empty)
-                                    )
-                                }
-
-                                query.isNotEmpty() -> {
-                                    // Debounce in progress (or first query still running).
-                                    Column(
-                                        modifier = Modifier.fillMaxSize(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(28.dp),
-                                            strokeWidth = 3.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Text(
-                                            text = stringResource(R.string.file_search_searching),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                else -> {
-                                    SearchStateHint(
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Search,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .alpha(0.5f)
-                                            )
-                                        },
-                                        text = stringResource(R.string.search_tip)
-                                    )
-                                }
-                            }
-                        }
-                    }
+/** Result list and its idle/loading/empty states, shown under the search bar. */
+@Composable
+private fun SearchResults(
+    results: List<AudioFile>,
+    query: String,
+    searchCompleted: Boolean,
+    onFileClick: (AudioFile) -> Unit,
+) {
+    when {
+        results.isNotEmpty() -> {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 8.dp),
+            ) {
+                items(results, key = { it.path }) { audioFile ->
+                    SearchResultItem(
+                        audioFile = audioFile,
+                        onClick = { onFileClick(audioFile) },
+                        modifier = Modifier.animateItem(),
+                    )
                 }
             }
+        }
+
+        query.isNotEmpty() && searchCompleted -> {
+            SearchStateHint(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.SearchOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .alpha(0.5f)
+                    )
+                },
+                text = stringResource(R.string.file_search_empty)
+            )
+        }
+
+        query.isNotEmpty() -> {
+            // Debounce in progress (or first query still running).
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    strokeWidth = 3.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.file_search_searching),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        else -> {
+            SearchStateHint(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .alpha(0.5f)
+                    )
+                },
+                text = stringResource(R.string.search_tip)
+            )
         }
     }
 }
 
 /**
- * ReadYou-style search bar: a lifted pill (CircleShape + tonal elevation) hosting a
- * transparent TextField — no outline, no container color, no indicator — with a Search
- * icon on the left and a trailing action on the right. The trailing action crossfades
- * between "clear query" (while typing) and "close" (while empty). The pill's container
- * color deepens one step while the field is focused.
+ * One search hit as an official [ListItem]: cover as leading content, title as headline,
+ * "artist - album" as supporting line.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onDismiss: () -> Unit,
-    focusRequester: FocusRequester,
+private fun SearchResultItem(
+    audioFile: AudioFile,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    var fieldFocused by remember { mutableStateOf(false) }
-    val scheme = MaterialTheme.motionScheme
-    val focusManager = LocalFocusManager.current
-    val pillColor by animateColorAsState(
-        // One tonal step above the surfaceContainerHigh panel so the pill stays visually
-        // separated in both themes; on focus it lifts to the brightest container.
-        targetValue = if (fieldFocused) {
-            MaterialTheme.colorScheme.surfaceBright
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        },
-        animationSpec = scheme.fastEffectsSpec(),
-        label = "searchPillColor",
-    )
+    val subtitle = listOfNotNull(
+        audioFile.metadata.artist,
+        audioFile.metadata.album
+    ).joinToString(" - ")
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(56.dp),
-        shape = CircleShape,
-        tonalElevation = 2.dp,
-        shadowElevation = 4.dp,
-        color = pillColor
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
+    ListItem(
+        onClick = onClick,
+        modifier = modifier,
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        leadingContent = {
+            AlbumArtImage(
+                filePath = audioFile.path,
+                albumId = audioFile.coverAlbumId,
+                contentDescription = stringResource(R.string.cd_album_art),
+                size = 48.dp,
+                clipShape = MaterialTheme.shapes.small,
             ) {
                 Icon(
-                    modifier = Modifier.padding(start = 16.dp),
-                    imageVector = Icons.Rounded.Search,
+                    imageVector = Icons.Default.MusicNote,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextField(
-                    modifier = Modifier
-                        .height(56.dp)
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                        .onFocusChanged { fieldFocused = it.isFocused },
-                    colors = TextFieldDefaults.colors(
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                    value = query,
-                    onValueChange = onQueryChange,
-                    placeholder = {
-                        Text(
-                            modifier = Modifier.alpha(0.7f),
-                            text = stringResource(R.string.file_search_hint),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = { focusManager.clearFocus() }
-                    )
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(24.dp)
                 )
             }
-            AnimatedContent(
-                targetState = query.isNotEmpty(),
-                transitionSpec = {
-                    fadeIn(animationSpec = scheme.fastEffectsSpec()) togetherWith
-                        fadeOut(animationSpec = scheme.fastEffectsSpec())
-                },
-                label = "searchTrailingAction",
-            ) { hasQuery ->
-                if (hasQuery) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.search_clear_query),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.close_search),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+        },
+        supportingContent = if (subtitle.isEmpty()) {
+            null
+        } else {
+            {
+                Text(
+                    text = subtitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        }
-    }
+        },
+        content = {
+            Text(
+                text = audioFile.metadata.getDisplayTitle(audioFile.name),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+    )
 }
 
 /** Centered icon + hint text for the search view's idle/empty states. */
@@ -467,121 +383,5 @@ private fun SearchStateHint(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-/**
- * Search result item composable for displaying audio file in search results.
- * Supports Container Transform transition to metadata editor.
- *
- * @param audioFile The audio file to display
- * @param query Current search query — matching substrings of the title are highlighted
- * @param onClick Callback when the item is clicked
- * @param modifier Modifier for the item
- */
-@Composable
-fun SearchResultItem(
-    audioFile: AudioFile,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    query: String = "",
-) {
-    Surface(
-        onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Album artwork with shared container transition
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(MaterialTheme.shapes.small),
-                contentAlignment = Alignment.Center
-            ) {
-                AlbumArtImage(
-                    filePath = audioFile.path,
-                    albumId = audioFile.mediaStoreAlbumId,
-                    contentDescription = stringResource(R.string.cd_album_art),
-                    size = 48.dp,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = highlightMatches(
-                        text = audioFile.metadata.getDisplayTitle(audioFile.name),
-                        query = query,
-                        highlightColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                val subtitle = listOfNotNull(
-                    audioFile.metadata.artist,
-                    audioFile.metadata.album
-                ).joinToString(" - ")
-
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Case-insensitive substring highlighting for search results: every occurrence of [query]
- * in [text] gets [highlightColor] (+ bold), so matches are visible at a glance. Returns
- * plain text when the query is blank. Safe for CJK/accented content — the unified search
- * path filters on substrings (lesson: FTS4 cannot tokenize CJK), so highlighting mirrors
- * exactly what matched.
- */
-private fun highlightMatches(
-    text: String,
-    query: String,
-    highlightColor: Color,
-): AnnotatedString {
-    if (query.isBlank()) return AnnotatedString(text)
-    val lower = text.lowercase()
-    val needle = query.lowercase()
-    return buildAnnotatedString {
-        append(text)
-        var from = 0
-        while (true) {
-            val idx = lower.indexOf(needle, from)
-            if (idx < 0) break
-            addStyle(
-                SpanStyle(color = highlightColor, fontWeight = FontWeight.Bold),
-                idx,
-                idx + needle.length,
-            )
-            from = idx + needle.length
-        }
     }
 }

@@ -3,24 +3,38 @@ package com.voxly.presentation.screens.metadata
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,53 +43,47 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voxly.R
 import com.voxly.domain.model.Lyrics.Companion.parseToLines
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
-import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.lyricsposter.ColorExtractor
-import com.voxly.presentation.components.lyricsposter.ColorThemeSelector
-import com.voxly.presentation.components.lyricsposter.ExportSettingsSection
-import com.voxly.presentation.components.lyricsposter.FontSettingsSection
-import com.voxly.presentation.components.lyricsposter.LayoutOptionsSection
-import com.voxly.presentation.components.lyricsposter.LyricsPosterCardWithBlurBackground
 import com.voxly.presentation.components.lyricsposter.LyricsPosterShare
-import com.voxly.presentation.components.lyricsposter.PosterCaptureBox
-import com.voxly.presentation.components.lyricsposter.PosterColorTheme
+import com.voxly.presentation.components.lyricsposter.PosterAspectRatio
+import com.voxly.presentation.components.lyricsposter.PosterBackground
+import com.voxly.presentation.components.lyricsposter.PosterData
+import com.voxly.presentation.components.lyricsposter.PosterScheme
 import com.voxly.presentation.components.lyricsposter.PosterStyle
-import com.voxly.presentation.components.lyricsposter.ShapeSelector
-import com.voxly.presentation.components.lyricsposter.StyleSelector
-import com.voxly.presentation.components.lyricsposter.WatermarkToggle
-import com.voxly.presentation.components.lyricsposter.rememberPosterCapture
+import com.voxly.presentation.components.lyricsposter.render.PosterRenderer
+import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.viewmodel.LyricsPosterViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val SOLID_COLORS = listOf(
+    0xFF121218, 0xFF1E2A44, 0xFF3E2723, 0xFFF5F1E8, 0xFF2E3B2E, 0xFF4A2C5A,
+).map { it.toInt() }
+
 /**
- * 歌词海报生成器 Screen
+ * 歌词海报编辑器。
  *
- * 使用 Compose UI 绘制海报，通过 GraphicsLayer 捕获生成图片
- * 预览和分享使用完全相同的 Compose UI 代码，确保像素级一致
- *
- * 核心设计：
- * 1. 使用 rememberPosterCapture() 创建 GraphicsLayer 捕获器（支持 1x/2x 高清导出）
- * 2. 使用 PosterCaptureBox 包裹海报 Compose UI
- * 3. 预览时显示 Compose UI（实时响应配置变化）
- * 4. 分享时调用 captureAsync() 生成 Bitmap
- *
- * 编辑配置（样式/形状/颜色/字重等）由 LyricsPosterViewModel 持有并持久化，
- * 本屏只做收集与交互（旋转不丢、跨会话记忆）。
+ * 预览和导出共用 [PosterRenderer.draw]：预览画进 Compose Canvas，导出画进固定像素 Bitmap。
+ * 不再有 GraphicsLayer 捕获 / 轮询 / 预览与导出像素不一致的问题。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,120 +96,62 @@ fun LyricsPosterScreen(
     selectedLyricsIndices: List<Int>,
     onNavigateBack: () -> Unit,
     onEditLyrics: () -> Unit,
-    viewModel: LyricsPosterViewModel
+    viewModel: LyricsPosterViewModel,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // GraphicsLayer 海报捕获器 - 用于预览和导出
-    val posterCapture = rememberPosterCapture()
-
+    val config by viewModel.posterConfig.collectAsStateWithLifecycle()
     val albumArtBytes by viewModel.albumArtBytes.collectAsStateWithLifecycle()
-    val posterConfig by viewModel.posterConfig.collectAsStateWithLifecycle()
-    val selectedTheme by viewModel.selectedTheme.collectAsStateWithLifecycle()
-    val customColor by viewModel.customColor.collectAsStateWithLifecycle()
 
-    // Decode album art with size constraint to avoid OOM on large covers.
-    // 解码是阻塞 I/O，不能在组合期同步执行（lesson #16）——用 produceState + IO 调度。
+    // 解码是阻塞 I/O，放后台（lesson #16）。
     val albumArtBitmap by produceState<Bitmap?>(initialValue = null, albumArtBytes) {
         value = albumArtBytes?.let { bytes ->
             withContext(Dispatchers.Default) { decodeAlbumArt(bytes, maxDimension = 1024) }
         }
     }
-
-    // Parse selected lyrics
-    val allLyricsLines = remember(lyricsText) {
-        parseToLines(lyricsText)
+    // 极小缩略图：渲染器拉伸绘制即得模糊背景，避免每帧真实模糊。
+    val coverBlur by produceState<Bitmap?>(initialValue = null, albumArtBitmap) {
+        value = albumArtBitmap?.let { bmp ->
+            withContext(Dispatchers.Default) { Bitmap.createScaledBitmap(bmp, 48, 48, true) }
+        }
     }
 
+    val allLyricsLines = remember(lyricsText) { parseToLines(lyricsText) }
     val selectedLyrics = remember(selectedLyricsIndices, allLyricsLines) {
-        selectedLyricsIndices.mapNotNull { index ->
-            allLyricsLines.getOrNull(index)
-        }
+        selectedLyricsIndices.mapNotNull { allLyricsLines.getOrNull(it) }
     }
 
-    var isGenerating by remember { mutableStateOf(false) }
-    var isSaving by remember { mutableStateOf(false) }
-
-    // 导出设置（临时 UI 状态，不持久化）
-    var exportFormat by remember {
-        mutableStateOf(LyricsPosterShare.PosterExportFormat.PNG)
-    }
-    // 导出分辨率：响应式状态，经参数传入 PosterCaptureBox（draw 内无 snapshot 状态读取）
-    var exportScale by remember { mutableStateOf(1f) }
-
-    // Extract colors from album art - using LaunchedEffect for background execution.
-    // 配色只依赖封面图本身（与主题无关）：key 在 albumArtBitmap 上一次性提取并缓存，
-    // 切主题只切换取色，不重复跑 Palette。
     var posterPalette by remember { mutableStateOf<ColorExtractor.PosterPalette?>(null) }
-
     LaunchedEffect(albumArtBitmap) {
-        val bmp = albumArtBitmap
-        posterPalette = if (bmp != null) {
-            ColorExtractor.extractPosterPalette(bmp)
-        } else {
-            null
+        posterPalette = albumArtBitmap?.let { ColorExtractor.extractPosterPalette(it) }
+    }
+    val schemes = remember(posterPalette) { PosterScheme.schemes(posterPalette) }
+    val colors = schemes[config.colorSchemeIndex.coerceIn(0, schemes.lastIndex)]
+
+    val data = remember(title, artist, album, albumArtBitmap, coverBlur, selectedLyrics) {
+        PosterData(title, artist, album, albumArtBitmap, coverBlur, selectedLyrics)
+    }
+
+    var isBusy by remember { mutableStateOf(false) }
+    var exportFormat by remember { mutableStateOf(LyricsPosterShare.PosterExportFormat.PNG) }
+
+    fun export(then: suspend (Bitmap) -> Unit) {
+        scope.launch {
+            isBusy = true
+            try {
+                val bitmap = withContext(Dispatchers.Default) {
+                    val ratio = config.aspectRatio
+                    val out = Bitmap.createBitmap(ratio.w, ratio.h, Bitmap.Config.ARGB_8888)
+                    PosterRenderer.draw(android.graphics.Canvas(out), ratio.w, ratio.h, data, config, colors)
+                    out
+                }
+                then(bitmap)
+            } finally {
+                isBusy = false
+            }
         }
     }
-    val extractedColors = posterPalette?.colors
-
-    // Get background color based on selected theme
-    val targetBackgroundColor = remember(selectedTheme, customColor, extractedColors) {
-        when (selectedTheme) {
-            PosterColorTheme.MUTED -> extractedColors?.backgroundMuted?.let { Color(it) }
-                ?: ColorExtractor.colorOptions.first()
-            PosterColorTheme.VIBRANT -> extractedColors?.backgroundDominant?.let { Color(it) }
-                ?: ColorExtractor.colorOptions.first()
-            PosterColorTheme.BLURRED_COVER, PosterColorTheme.GRADIENT ->
-                extractedColors?.backgroundDominant?.let { Color(it) }
-                ?: Color.DarkGray // 模糊封面和渐变色主题使用提取的主色调作为参考
-            PosterColorTheme.CUSTOM -> customColor
-        }
-    }
-
-    // Animate background color
-    val backgroundColor by animateColorAsState(
-        targetValue = targetBackgroundColor,
-        animationSpec = MaterialTheme.motionScheme.slowEffectsSpec(),
-        label = "background_color"
-    )
-
-    // Get content color for contrast
-    val targetContentColor = remember(selectedTheme, extractedColors) {
-        when (selectedTheme) {
-            PosterColorTheme.MUTED -> extractedColors?.contentMuted?.let { Color(it) }
-                ?: Color.White
-            PosterColorTheme.VIBRANT -> extractedColors?.contentDominant?.let { Color(it) }
-                ?: Color.White
-            PosterColorTheme.BLURRED_COVER, PosterColorTheme.GRADIENT -> Color.White // 模糊封面和渐变色主题固定使用白色文字
-            PosterColorTheme.CUSTOM -> ColorExtractor.getContrastingTextColor(customColor)
-        }
-    }
-
-    // Animate content color
-    val contentColor by animateColorAsState(
-        targetValue = targetContentColor,
-        animationSpec = MaterialTheme.motionScheme.slowEffectsSpec(),
-        label = "content_color"
-    )
-
-    // Unified config for both preview and share
-    // 特殊背景主题（模糊封面、渐变色）需要保留原主题类型
-    val unifiedConfig = if (selectedTheme == PosterColorTheme.BLURRED_COVER || selectedTheme == PosterColorTheme.GRADIENT) {
-        posterConfig.copy(
-            colorTheme = selectedTheme,
-            customBackgroundColor = backgroundColor,
-            customContentColor = contentColor
-        )
-    } else {
-        posterConfig.copy(
-            colorTheme = PosterColorTheme.CUSTOM,
-            customBackgroundColor = backgroundColor,
-            customContentColor = contentColor
-        )
-    }
-
-    val exportQuality = if (exportFormat == LyricsPosterShare.PosterExportFormat.JPEG) 90 else 100
 
     VoxlyScaffold(
         topBar = {
@@ -210,244 +160,301 @@ fun LyricsPosterScreen(
                 title = { Text(stringResource(R.string.lyrics_poster_preview)) },
                 onBack = onNavigateBack,
                 actions = {
-                    // Edit lyrics - 返回上一屏重新选择歌词行（返回栈中 LyricsSelector 仍在）
                     IconButton(onClick = onEditLyrics) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = "编辑歌词"
-                        )
+                        Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.poster_v2_edit_lyrics))
                     }
-
-                    // Save button - 保存到本地相册
                     IconButton(
+                        enabled = selectedLyrics.isNotEmpty() && !isBusy,
                         onClick = {
-                            if (!isSaving && !isGenerating && selectedLyrics.isNotEmpty() && posterCapture.isReady()) {
-                                isSaving = true
-                                posterCapture.captureAsync(exportScale) { bitmap ->
-                                    bitmap?.let {
-                                        LyricsPosterShare.savePosterToGallery(
-                                            context, it, title,
-                                            format = exportFormat,
-                                            quality = exportQuality
-                                        ) { uri ->
-                                            if (uri != null) {
-                                                Toast.makeText(context, "已保存到相册", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                Toast.makeText(context, "保存失败", Toast.LENGTH_SHORT).show()
-                                            }
-                                            isSaving = false
-                                        }
-                                    } ?: run {
-                                        isSaving = false
-                                    }
-                                }
+                            export { bitmap ->
+                                val uri = LyricsPosterShare.savePosterToGallery(
+                                    context, bitmap, title, exportFormat,
+                                    if (exportFormat == LyricsPosterShare.PosterExportFormat.JPEG) 90 else 100,
+                                )
+                                Toast.makeText(
+                                    context,
+                                    if (uri != null) R.string.poster_v2_saved else R.string.poster_v2_save_failed,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             }
                         },
-                        enabled = selectedLyrics.isNotEmpty() && !isGenerating && !isSaving && posterCapture.isReady()
                     ) {
-                        if (isSaving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp
-                            )
+                        if (isBusy) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(
-                                Icons.Default.Download,
-                                contentDescription = "保存到本地"
-                            )
+                            Icon(Icons.Default.Download, contentDescription = stringResource(R.string.poster_v2_saved))
                         }
                     }
-
-                    // Share button in top bar - 使用 GraphicsLayer 捕获 Compose UI
                     IconButton(
+                        enabled = selectedLyrics.isNotEmpty() && !isBusy,
                         onClick = {
-                            if (!isGenerating && !isSaving && selectedLyrics.isNotEmpty() && posterCapture.isReady()) {
-                                isGenerating = true
-                                posterCapture.captureAsync(exportScale) { bitmap ->
-                                    bitmap?.let {
-                                        LyricsPosterShare.sharePoster(
-                                            context, it, title,
-                                            format = exportFormat,
-                                            quality = exportQuality
-                                        )
-                                    }
-                                    isGenerating = false
-                                }
+                            export { bitmap ->
+                                LyricsPosterShare.sharePoster(
+                                    context, bitmap, title, exportFormat,
+                                    if (exportFormat == LyricsPosterShare.PosterExportFormat.JPEG) 90 else 100,
+                                )
                             }
                         },
-                        enabled = selectedLyrics.isNotEmpty() && !isGenerating && !isSaving && posterCapture.isReady()
                     ) {
-                        if (isGenerating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                Icons.Default.Share,
-                                contentDescription = stringResource(R.string.share_poster)
-                            )
-                        }
+                        Icon(Icons.Default.Share, contentDescription = stringResource(R.string.share_poster))
                     }
-                }
+                },
             )
-        }
+        },
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = paddingValues.calculateTopPadding())
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(bottom = 32.dp + navBarsBottomInset())
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(bottom = 32.dp + navBarsBottomInset()),
         ) {
-            // Preview with Compose UI + GraphicsLayer capture
-            // 使用 PosterCaptureBox 包裹海报，确保预览和导出像素级一致
             item {
-                Box(
+                Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.extraLarge)
+                        .aspectRatio(config.aspectRatio.ratio)
+                        .clip(RoundedCornerShape(20.dp)),
                 ) {
-                    PosterCaptureBox(
-                        capture = posterCapture,
-                        exportScale = exportScale,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        LyricsPosterCardWithBlurBackground(
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            albumArt = albumArtBitmap,
-                            lyrics = selectedLyrics,
-                            config = unifiedConfig,
-                            gradientColors = posterPalette?.gradientColors,
-                            modifier = Modifier.fillMaxWidth()
+                    PosterRenderer.draw(
+                        drawContext.canvas.nativeCanvas, size.width.toInt(), size.height.toInt(),
+                        data, config, colors,
+                    )
+                }
+            }
+
+            item {
+                SettingGroup(stringResource(R.string.poster_v2_style)) {
+                    OptionChips(
+                        stringResource(R.string.poster_v2_style),
+                        PosterStyle.entries,
+                        config.style,
+                        {
+                            when (it) {
+                                PosterStyle.IMMERSIVE -> stringResource(R.string.poster_v2_style_immersive)
+                                PosterStyle.EDITORIAL -> stringResource(R.string.poster_v2_style_editorial)
+                                PosterStyle.FILM -> stringResource(R.string.poster_v2_style_film)
+                            }
+                        },
+                        viewModel::setStyle,
+                    )
+                }
+            }
+
+            item {
+                SettingGroup(stringResource(R.string.poster_v2_ratio)) {
+                    OptionChips(
+                        stringResource(R.string.poster_v2_ratio),
+                        PosterAspectRatio.entries,
+                        config.aspectRatio,
+                        {
+                            when (it) {
+                                PosterAspectRatio.SQUARE -> stringResource(R.string.poster_v2_ratio_square)
+                                PosterAspectRatio.PORTRAIT_4_5 -> stringResource(R.string.poster_v2_ratio_4_5)
+                                PosterAspectRatio.PORTRAIT_3_4 -> stringResource(R.string.poster_v2_ratio_3_4)
+                            }
+                        },
+                        viewModel::setAspectRatio,
+                    )
+                }
+            }
+
+            item {
+                SettingGroup(stringResource(R.string.poster_v2_background)) {
+                    OptionChips(
+                        stringResource(R.string.poster_v2_background),
+                        PosterBackground.entries,
+                        config.background,
+                        {
+                            when (it) {
+                                PosterBackground.COVER_BLUR -> stringResource(R.string.poster_v2_bg_blur)
+                                PosterBackground.COVER_GRADIENT -> stringResource(R.string.poster_v2_bg_gradient)
+                                PosterBackground.SOLID -> stringResource(R.string.poster_v2_bg_solid)
+                            }
+                        },
+                        viewModel::setBackground,
+                    )
+                    if (config.background == PosterBackground.SOLID) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            stringResource(R.string.poster_v2_solid_color),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SOLID_COLORS.forEach { argb ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb))
+                                        .then(
+                                            if (config.customBackgroundColor.toArgb() == argb) {
+                                                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                            } else Modifier,
+                                        )
+                                        .clickable { viewModel.setCustomBackgroundColor(Color(argb)) },
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // Style selector
             item {
-                StyleSelector(
-                    selectedStyle = posterConfig.style,
-                    onStyleSelected = viewModel::setStyle
-                )
-            }
-
-            // 当前模板支持的设置项（不支持的选项不渲染，避免"设了没效果"）
-            // - IMMERSIVE 无封面 → 隐藏封面形状
-            // - TYPOGRAPHY / NEON / EDITORIAL 固定设计 → 隐藏颜色主题
-            // - IMMERSIVE / COLLAGE 布局固定 → 隐藏歌词对齐
-            // - 水印左右仅 CARD / NEON 支持
-            val showShapeSelector = posterConfig.style != PosterStyle.IMMERSIVE
-            val showColorThemeSelector = posterConfig.style != PosterStyle.TYPOGRAPHY &&
-                posterConfig.style != PosterStyle.NEON &&
-                posterConfig.style != PosterStyle.EDITORIAL
-            val showLyricsAlignment =
-                posterConfig.style == PosterStyle.CARD ||
-                    posterConfig.style == PosterStyle.TYPOGRAPHY ||
-                    posterConfig.style == PosterStyle.NEON ||
-                    posterConfig.style == PosterStyle.EDITORIAL
-            val showWatermarkPosition =
-                posterConfig.style == PosterStyle.CARD || posterConfig.style == PosterStyle.NEON
-
-            // Shape selector
-            if (showShapeSelector) {
-                item {
-                    ShapeSelector(
-                        selectedShape = posterConfig.coverShape,
-                        onShapeSelected = viewModel::setCoverShape
+                SettingGroup(stringResource(R.string.color_scheme)) {
+                    Text(
+                        stringResource(R.string.poster_v2_scheme_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-            }
-
-            // Color theme selector
-            if (showColorThemeSelector) {
-                item {
-                    ColorThemeSelector(
-                        selectedTheme = selectedTheme,
-                        customColor = customColor,
-                        onThemeSelected = viewModel::setColorTheme,
-                        onCustomColorSelected = viewModel::setCustomColor
-                    )
-                }
-            }
-
-            // Font settings
-            item {
-                FontSettingsSection(
-                    fontWeight = posterConfig.fontWeight,
-                    fontSizeScale = posterConfig.fontSizeScale,
-                    onFontWeightChange = viewModel::setFontWeight,
-                    onFontSizeChange = viewModel::setFontSizeScale
-                )
-            }
-
-            // Layout options
-            item {
-                LayoutOptionsSection(
-                    lyricsAlignment = posterConfig.lyricsAlignment,
-                    watermarkPosition = posterConfig.watermarkPosition,
-                    lineSpacing = posterConfig.lineSpacingMultiplier,
-                    showLyricsAlignment = showLyricsAlignment,
-                    showWatermarkPosition = showWatermarkPosition,
-                    onAlignmentChange = viewModel::setLyricsAlignment,
-                    onWatermarkPositionChange = viewModel::setWatermarkPosition,
-                    onLineSpacingChange = viewModel::setLineSpacing
-                )
-            }
-
-            // Watermark toggle
-            item {
-                WatermarkToggle(
-                    showWatermark = posterConfig.showWatermark,
-                    onToggle = viewModel::setShowWatermark
-                )
-            }
-
-            // Export settings
-            item {
-                ExportSettingsSection(
-                    exportScale = exportScale,
-                    exportFormat = exportFormat,
-                    onScaleSelected = { scale ->
-                        exportScale = scale
-                    },
-                    onFormatSelected = { format ->
-                        exportFormat = format
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        schemes.forEachIndexed { index, scheme ->
+                            val selected = index == config.colorSchemeIndex
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 62.dp, height = 62.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(scheme.background))
+                                    .then(
+                                        if (selected) {
+                                            Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                                        } else Modifier,
+                                    )
+                                    .clickable { viewModel.setColorScheme(index) },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .height(10.dp)
+                                        .background(Color(scheme.accent)),
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            item {
+                SettingGroup(stringResource(R.string.poster_v2_more), initiallyExpanded = false) {
+                    ToggleRow(
+                        stringResource(R.string.poster_v2_decorations),
+                        config.decorations,
+                        viewModel::setDecorations,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    ToggleRow(
+                        stringResource(R.string.poster_show_watermark),
+                        config.showWatermark,
+                        viewModel::setShowWatermark,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    OptionChips(
+                        stringResource(R.string.poster_export_format_title),
+                        LyricsPosterShare.PosterExportFormat.entries,
+                        exportFormat,
+                        { it.displayName },
+                        { exportFormat = it },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingGroup(
+    title: String,
+    initiallyExpanded: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Icon(
+                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(14.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun <T> OptionChips(
+    label: String,
+    options: List<T>,
+    selected: T,
+    labelOf: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { option ->
+            val active = option == selected
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { onSelect(option) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    labelOf(option),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
     }
 }
 
-/**
- * 带尺寸约束的专辑封面解码（避免 OOM）。
- * 阻塞 I/O，调用方必须在后台线程执行。
- */
-private fun decodeAlbumArt(bytes: ByteArray, maxDimension: Int): Bitmap? {
-    return try {
-        val options = BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
-        }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-
-        var inSampleSize = 1
-        while (
-            options.outWidth / inSampleSize > maxDimension ||
-            options.outHeight / inSampleSize > maxDimension
-        ) {
-            inSampleSize *= 2
-        }
-
-        BitmapFactory.decodeByteArray(
-            bytes, 0, bytes.size,
-            BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
-        )
-    } catch (e: Exception) {
-        null
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = null)
     }
+}
+
+/** 带尺寸约束的专辑封面解码（避免 OOM）；阻塞 I/O，调用方在后台线程执行。 */
+private fun decodeAlbumArt(bytes: ByteArray, maxDimension: Int): Bitmap? = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > maxDimension || bounds.outHeight / sample > maxDimension) {
+        sample *= 2
+    }
+    BitmapFactory.decodeByteArray(
+        bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample },
+    )
+} catch (e: Exception) {
+    null
 }

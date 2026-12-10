@@ -106,7 +106,8 @@ fun SourceSettingsScreen(
     val appleCountryOptions = remember {
         listOf(
             AppleCountryOption("us", R.string.settings_apple_country_us),
-            AppleCountryOption("cn", R.string.settings_apple_country_cn),
+            // "cn" removed: the Apple Search API storefront returns zero results for
+            // every query from this network (even for the international catalogue).
             AppleCountryOption("hk", R.string.settings_apple_country_hk),
             AppleCountryOption("jp", R.string.settings_apple_country_jp),
             AppleCountryOption("gb", R.string.settings_apple_country_gb),

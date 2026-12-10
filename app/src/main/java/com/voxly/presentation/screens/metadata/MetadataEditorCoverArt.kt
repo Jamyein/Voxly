@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -17,7 +18,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,7 @@ import com.voxly.presentation.components.RoleGradientBadge
 import com.voxly.presentation.components.rememberRoleAccent
 import com.voxly.presentation.theme.emphasizedTitleMedium
 import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
+import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.theme.rememberSettledCoverShape
 
 /**
@@ -81,6 +85,8 @@ fun AlbumArtSection(
         DisposableEffect(filePath) {
             onDispose { filePath?.let { CoverTransitionBridge.clear(it) } }
         }
+        // 进入编辑器首帧复用列表行已解码的 Painter；原图异步就绪后自动切换到全宽解码结果。
+        val handoffPainter = remember(filePath) { CoverTransitionBridge.takeSource(filePath) }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -88,16 +94,26 @@ fun AlbumArtSection(
                 .clickable(onClick = onPickAlbumArt),
             contentAlignment = Alignment.Center
         ) {
-            val albumArtRequest = remember(displayModel, coverKey) {
+            // 共享过渡期间 AsyncImage 先按源端（列表行）小尺寸测量；不固定 size 时 Coil 会按缩略图
+            // 分辨率解码并缓存，动画结束后布局长到全宽也不会重解码 → 一直放大发虚。
+            val screenWidthDp = LocalConfiguration.current.screenWidthDp
+            val coverSizePx = with(LocalDensity.current) { (screenWidthDp.dp - 32.dp).roundToPx() }
+            val albumArtRequest = remember(displayModel, coverKey, coverSizePx) {
                 displayModel?.let { model ->
-                    val memoryKey = coverKey ?: when (model) {
-                        is ByteArray -> "album_art_${model.contentHashCode()}"
-                        is Uri -> "album_art_$model"
-                        else -> "album_art_${model.hashCode()}"
+                    // Edited bytes must not reuse the fallback URI's shared transition key:
+                    // Coil would return the cached old cover before decoding the new bytes.
+                    val memoryKey = when (model) {
+                        is ByteArray -> "album_art_bytes_${model.contentHashCode()}"
+                        is Uri -> coverKey ?: "album_art_$model"
+                        else -> coverKey ?: "album_art_${model.hashCode()}"
                     }
+                    // 首帧复用列表行写入的缩略图缓存（key = uri.toString()），避免共享过渡
+                    // 期间解码全宽原图时露出 EmptyAlbumArtContent 音符徽章；最终图仍按全宽解码。
+                    val placeholderKey = (model as? Uri)?.toString()
                     ImageRequest.Builder(context)
                         .data(model)
-                        .applySharedMemoryCache(memoryKey, placeholderKey = coverKey)
+                        .size(coverSizePx)
+                        .applySharedMemoryCache(memoryKey, placeholderKey = placeholderKey)
                         .build()
                 }
             }
@@ -142,6 +158,7 @@ fun AlbumArtSection(
                     Modifier.sharedElement(
                         sharedState,
                         animatedVisibilityScope = animatedContentScope,
+                        boundsTransform = rememberSharedElementBoundsTransform(),
                         clipInOverlayDuringTransition = morphClip
                     )
                 }
@@ -160,14 +177,23 @@ fun AlbumArtSection(
             ) {
                 if (albumArtRequest != null) {
                     if (!coverImageLoaded) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            EmptyAlbumArtContent(
-                                accent = roleAccent.accent,
-                                onAccent = roleAccent.onAccent
+                        if (handoffPainter != null) {
+                            Image(
+                                painter = handoffPainter,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EmptyAlbumArtContent(
+                                    accent = roleAccent.accent,
+                                    onAccent = roleAccent.onAccent
+                                )
+                            }
                         }
                     }
                     AsyncImage(
@@ -224,7 +250,7 @@ fun AlbumArtSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (formatLabel.isNullOrBlank()) fileName else "$fileName · $formatLabel",
+                            text = if (formatLabel.isNullOrBlank()) fileName else "${fileName.substringBeforeLast('.')} · $formatLabel",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

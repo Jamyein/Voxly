@@ -21,6 +21,17 @@ fun navBarsBottomInset(): Dp =
     WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 /**
+ * Bottom-only `contentPadding` for the online metadata / cover / lyrics search
+ * result lists: 16dp decorative gap + the dynamic nav-bar inset. Applied exactly
+ * once via `contentPadding` (never as parent padding) so the last result card
+ * clears the gesture / 3-button nav area while content scrolls behind it.
+ */
+@Composable
+fun searchResultsBottomPadding(): PaddingValues = PaddingValues(
+    bottom = 16.dp + navBarsBottomInset()
+)
+
+/**
  * Standard list/grid `contentPadding` for library screens
  * (`start/end = 12dp`, `top = 8dp`, `bottom = 8dp + nav-bar inset`).
  *

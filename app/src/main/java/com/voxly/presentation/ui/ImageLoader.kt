@@ -12,10 +12,17 @@ import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import com.voxly.data.local.cover.CoverUriProvider
 import com.voxly.data.remote.NetworkConstants
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /**
  * Transforms a cover art URL to request the highest resolution (3000x3000).
@@ -46,44 +53,94 @@ fun toHighResCoverUrl(url: String?): String? {
 }
 
 /**
+ * Downscaled cover URL for list/search thumbnails (100-140 dp boxes).
+ *
+ * Saved album art keeps the original resolution (e.g. iTunes 3000x3000); only the
+ * small previews go through here so a 1-2 MB original is not downloaded per row.
+ */
+fun toThumbCoverUrl(url: String?): String? {
+    if (url.isNullOrBlank()) return null
+    return when {
+        url.contains("mzstatic.com") || url.contains("appleusercontent.com") ||
+            url.contains("itunes.apple.com") ->
+            url.replace(Regex("\\d+x\\d+"), "300x300").replace("http://", "https://")
+
+        url.contains("y.gtimg.cn") ->
+            url.replace(Regex("R\\d+x\\d+"), "R300x300").replace("http://", "https://")
+
+        url.contains("music.126.net") || url.contains("p1.music.126.net") -> {
+            url.replace("param=3000y3000", "param=300y300").let {
+                if (it.contains("param=")) it else "$it?param=300y300"
+            }
+        }
+
+        else -> url
+    }
+}
+
+/** Shared client for one-shot image byte downloads (cancellable, real timeouts). */
+private val imageByteClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(NetworkConstants.IMAGE_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .readTimeout(NetworkConstants.IMAGE_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .followRedirects(true)
+        .build()
+}
+
+private fun refererForImageUrl(url: String): String = when {
+    url.contains("y.gtimg.cn") -> "https://y.qq.com"
+    url.contains("music.126.net") -> "https://music.163.com"
+    url.contains("music.163.com") -> "https://music.163.com"
+    url.contains("mzstatic.com") -> "https://music.apple.com"
+    url.contains("appleusercontent.com") -> "https://music.apple.com"
+    url.contains("itunes.apple.com") -> "https://www.apple.com"
+    url.contains("coverartarchive.org") -> "https://musicbrainz.org"
+    else -> "https://y.qq.com"
+}
+
+/**
  * Loads an image from URL and returns as ByteArray.
- * Used for downloading album art to save to audio files.
+ *
+ * Uses OkHttp (instead of a blocking HttpURLConnection) so `withTimeout` can
+ * actually cancel an in-flight download: `invokeOnCancellation` cancels the call.
  */
 suspend fun loadImageBytesFromUrl(url: String?): ByteArray? {
     if (url.isNullOrBlank()) return null
-    return withContext(Dispatchers.IO) {
-        runCatching {
-            if (url.startsWith("data:image", ignoreCase = true)) {
-                val base64 = url.substringAfter("base64,", "")
-                if (base64.isNotBlank()) {
-                    return@runCatching Base64.getDecoder().decode(base64)
+
+    if (url.startsWith("data:image", ignoreCase = true)) {
+        val base64 = url.substringAfter("base64,", "")
+        return if (base64.isNotBlank()) {
+            runCatching { Base64.getDecoder().decode(base64) }.getOrNull()
+        } else null
+    }
+
+    val request = Request.Builder()
+        .url(url)
+        .header("User-Agent", NetworkConstants.USER_AGENT_ANDROID)
+        .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+        .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+        .header("Referer", refererForImageUrl(url))
+        .build()
+
+    return suspendCancellableCoroutine { continuation ->
+        val call = imageByteClient.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use { resp ->
+                    val bytes = if (resp.isSuccessful) {
+                        runCatching { resp.body.bytes() }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (continuation.isActive) continuation.resume(bytes)
                 }
             }
-
-            // Set appropriate Referer based on the image URL domain
-            val referer = when {
-                url.contains("y.gtimg.cn") -> "https://y.qq.com"
-                url.contains("music.126.net") -> "https://music.163.com"
-                url.contains("music.163.com") -> "https://music.163.com"
-                url.contains("mzstatic.com") -> "https://music.apple.com"
-                url.contains("appleusercontent.com") -> "https://music.apple.com"
-                url.contains("itunes.apple.com") -> "https://www.apple.com"
-                url.contains("coverartarchive.org") -> "https://musicbrainz.org"
-                else -> "https://y.qq.com"
-            }
-
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = NetworkConstants.IMAGE_CONNECT_TIMEOUT_MS.toInt()
-                readTimeout = NetworkConstants.IMAGE_READ_TIMEOUT_MS.toInt()
-                setRequestProperty("User-Agent", NetworkConstants.USER_AGENT_ANDROID)
-                setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-                setRequestProperty("Referer", referer)
-            }
-            connection.inputStream.use { stream ->
-                stream.readBytes()
-            }
-        }.getOrNull()
+        })
     }
 }
 

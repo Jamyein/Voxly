@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.voxly.core.util.PathUtils
+import com.voxly.core.util.PerfLog
 import com.voxly.domain.repository.LibraryDataHolder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,7 @@ import javax.inject.Singleton
 class SafTreeWatcher @Inject constructor(
     @ApplicationContext private val context: Context,
     private val libraryDataHolder: LibraryDataHolder,
+    private val mediaStoreDataSource: com.voxly.data.local.scanner.MediaStoreDataSource,
 ) {
     /**
      * Walk all user-selected SAF directories, detect changes, and emit a
@@ -41,14 +43,19 @@ class SafTreeWatcher @Inject constructor(
      */
     suspend fun detectChanges(dirUris: List<String>) = withContext(Dispatchers.IO) {
         if (dirUris.isEmpty()) return@withContext
+        val walkStart = PerfLog.now()
         val changedDirs = mutableListOf<Pair<String, String>>() // uri to path
 
         for (uriString in dirUris) {
             if (!uriString.startsWith("content://")) continue
             val uri = Uri.parse(uriString)
-            val tree = DocumentFile.fromTreeUri(context, uri) ?: continue
 
-            val currentCount = countFiles(tree)
+            // Fast path: one binder query per directory through the single-query
+            // SAF enumeration. Fall back to the DocumentFile walk for providers
+            // that reject the children projection.
+            val currentCount = mediaStoreDataSource.countSafTreeFiles(uri)
+                ?: DocumentFile.fromTreeUri(context, uri)?.let { countFiles(it) }
+                ?: continue
             val previousCount = fileCountCache[uriString] ?: -1
 
             if (previousCount >= 0 && currentCount != previousCount) {
@@ -69,6 +76,7 @@ class SafTreeWatcher @Inject constructor(
         if (changedDirs.isNotEmpty()) {
             Timber.tag(TAG).i("SAF tree change detected, ${changedDirs.size} dir(s) refresh requested")
         }
+        PerfLog.took("M4/saf.walk", walkStart, "dirs=${dirUris.size} changed=${changedDirs.size}")
     }
 
     private fun countFiles(tree: DocumentFile): Int {

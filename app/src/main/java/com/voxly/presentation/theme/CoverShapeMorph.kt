@@ -9,8 +9,8 @@ import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialShapes
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -45,7 +45,7 @@ import androidx.graphics.shapes.toPath
  * 圆角方形（编辑器稳态）。`settled` 参数 = 本端稳态进度；过渡期间
  * `targetValueByState = { if (Visible) settled else 1f - settled }`。pop 重入时列表行 transition
  * 从 NotVisible 启动 → animateFloat 初值 = 对端形状（= 编辑器稳态圆角方形），首帧即连续；
- * 随后与 bounds 同一 spring（defaultSpatialSpec）帧同步渐变回本端。predictive-back 取消时
+ * 随后与 bounds 同一页面级 spring 帧同步渐变回本端。predictive-back 取消时
  * 过渡反向，形状自动跟随。
  */
 
@@ -64,6 +64,15 @@ private val RoundedSquarePolygon = RoundedPolygon.rectangle(
     height = 1f,
     rounding = CornerRounding(radius = 0.08f),
 ).normalized()
+
+/**
+ * 每个 nav entry 只创建一份的共享过渡 clip，由 NavHost 的 NavEntryDecorator 提供。
+ * 列表行通过下面的 remember* 辅助函数自动读取，避免每行各建一份 Morph / animateFloat / Path。
+ * 脱离 NavHost（预览等）时为 null，辅助函数回退为自行创建。
+ */
+val LocalCoverRowMorphClip = compositionLocalOf<OverlayClip?> { null }
+val LocalCoverEditorMorphClip = compositionLocalOf<OverlayClip?> { null }
+val LocalCoverCornerMorphClip = compositionLocalOf<OverlayClip?> { null }
 
 /**
  * 封面形状渐变的稳态终点 —— 圆角方形（编辑器详情封面、占位等无过渡场景使用）。
@@ -108,7 +117,13 @@ fun rememberCoverMorphOverlayClip(
     transition: Transition<EnterExitState>,
     settled: Float,
 ): OverlayClip {
+    // NavHost 已按 entry 提供时直接复用（一个 entry 一份，而非每行一份）。
+    val provided = if (settled == 0f) LocalCoverRowMorphClip.current else LocalCoverEditorMorphClip.current
+    if (provided != null) return provided
     val morph = remember { Morph(CookiePolygon, RoundedSquarePolygon) }
+    // 复用 Matrix / RectF：pathWriter 每帧调用，不能每帧 new。
+    val scaleMatrix = remember { android.graphics.Matrix() }
+    val boundsRect = remember { android.graphics.RectF() }
     return rememberMorphOverlayClip(
         transition = transition,
         settled = settled,
@@ -116,12 +131,12 @@ fun rememberCoverMorphOverlayClip(
         label = "coverMorphOverlayClip",
     ) { progress, bounds, _, path ->
         morph.toPath(progress, path)
-        path.transform(android.graphics.Matrix().apply { setScale(bounds.width, bounds.height) })
-        val b = android.graphics.RectF()
-        path.computeBounds(b, true)
+        scaleMatrix.setScale(bounds.width, bounds.height)
+        path.transform(scaleMatrix)
+        path.computeBounds(boundsRect, true)
         path.offset(
-            bounds.left + (bounds.width - b.width()) / 2f - b.left,
-            bounds.top + (bounds.height - b.height()) / 2f - b.top,
+            bounds.left + (bounds.width - boundsRect.width()) / 2f - boundsRect.left,
+            bounds.top + (bounds.height - boundsRect.height()) / 2f - boundsRect.top,
         )
     }
 }
@@ -133,13 +148,17 @@ fun rememberCoverMorphOverlayClip(
  *
  * @param settledCornerDp 本端稳态圆角（dp）
  * @param targetCornerDp  对端圆角（dp）
+ * @param useLocalClip    是否复用 NavEntry 提供的行端 clip；详情端需要反向 28→12，必须关闭。
  */
 @Composable
 fun rememberCornerMorphOverlayClip(
     transition: Transition<EnterExitState>,
     settledCornerDp: Float,
     targetCornerDp: Float,
+    useLocalClip: Boolean = true,
 ): OverlayClip {
+    if (useLocalClip) LocalCoverCornerMorphClip.current?.let { return it }
+    val roundRect = remember { android.graphics.RectF() }
     return rememberMorphOverlayClip(
         transition = transition,
         settled = settledCornerDp,
@@ -148,10 +167,9 @@ fun rememberCornerMorphOverlayClip(
     ) { progress, bounds, density, path ->
         val cornerPx = with(density) { progress.dp.toPx() }
         path.rewind()
+        roundRect.set(bounds.left, bounds.top, bounds.right, bounds.bottom)
         path.addRoundRect(
-            android.graphics.RectF(
-                bounds.left, bounds.top, bounds.right, bounds.bottom
-            ),
+            roundRect,
             cornerPx,
             cornerPx,
             android.graphics.Path.Direction.CW,
@@ -177,8 +195,9 @@ private fun rememberMorphOverlayClip(
 ): OverlayClip {
     // animateFloat 的 remember 键是 (initialValue, targetValue, spec, converter, label)，不包含
     // transitionSpec/targetValueByState lambda 身份 → 返回的 State 跨重组稳定，可安全捕获。
+    val spatialSpec = rememberPageSpatialSpec<Float>()
     val progress = transition.animateFloat(
-        transitionSpec = { MaterialTheme.motionScheme.defaultSpatialSpec() },
+        transitionSpec = { spatialSpec },
         label = label,
         targetValueByState = { if (it == EnterExitState.Visible) settled else target },
     )

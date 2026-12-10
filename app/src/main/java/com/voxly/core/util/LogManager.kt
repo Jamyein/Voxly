@@ -3,6 +3,7 @@ package com.voxly.core.util
 import android.content.Context
 import android.os.Environment
 import com.voxly.BuildConfig
+import timber.log.Timber
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -29,6 +30,22 @@ object LogManager {
     var isFileLoggingEnabled: Boolean = true
     var isConsoleLoggingEnabled: Boolean = BuildConfig.DEBUG
     var isCrashReportingEnabled: Boolean = true
+
+    /** Currently visible screen (updated by the navigation layer), included in report headers. */
+    @Volatile
+    var currentRoute: String = ""
+
+    private var fileLoggingTree: FileLoggingTree? = null
+
+    /** Lets [CrashReporter] synchronously drain the async log queue before reading a tail. */
+    fun attachFileLoggingTree(tree: FileLoggingTree) {
+        fileLoggingTree = tree
+    }
+
+    /** Drains the in-flight log queue so report tails/markers are on disk (dying-process safe). */
+    fun flushLogsSynchronously() {
+        fileLoggingTree?.flushSynchronously()
+    }
 
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     private val dateTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
@@ -176,6 +193,7 @@ object LogManager {
             appendLine("Date: ${dateTimeFormat.format(Date())}")
             appendLine("Exception: ${throwable.javaClass.name}")
             appendLine("Message: ${throwable.message ?: "No message"}")
+            appendLine("Route: $currentRoute")
             appendLine("================================================================================")
             appendLine()
         }
@@ -200,6 +218,14 @@ object LogManager {
         }
     }
 
+    /** Header for a freeze-stall report captured by [FreezeSentinel] (system not confirmed). */
+    fun createStallHeader(blockedMillis: Long, route: String, foreground: Boolean, cpu: String?): String {
+        return createAnrHeader(blockedMillis, "FreezeSentinel (system not confirmed)") +
+            "Route: $route\n" +
+            "Foreground: $foreground\n" +
+            (cpu?.let { "CPU: $it\n" } ?: "")
+    }
+
     /** Header for a report derived from a system-confirmed process exit (ANR / native crash). */
     fun createSystemExitHeader(exit: android.app.ApplicationExitInfo): String {
         val deviceInfo = android.os.Build.MODEL ?: "Unknown"
@@ -213,8 +239,29 @@ object LogManager {
             appendLine("Device: ${android.os.Build.MANUFACTURER}/${deviceInfo}/${android.os.Build.DEVICE}:$osVersion/${android.os.Build.VERSION.SDK_INT}")
             appendLine("Date: ${dateTimeFormat.format(Date())}")
             appendLine("Exit reason: ${exit.reason} (${exit.description})")
+            appendLine("Route: $currentRoute")
             appendLine("================================================================================")
             appendLine()
         }
     }
+
+    // ===================== black-box markers (in-stream, same log file) =====================
+
+    /**
+     * Records the current screen into the log stream (and [currentRoute]) so reports can
+     * show what the app was doing around a crash/stall. Called by the navigation layer.
+     */
+    fun markRoute(route: String) {
+        currentRoute = route
+        Timber.tag(TAG_BLACK_BOX).i("ROUTE %s", route)
+    }
+
+    /** Records a detected stall (level, duration, foreground, route, optional CPU sample). */
+    fun markStall(level: String, durationMs: Long, foreground: Boolean, route: String, cpu: String?) {
+        val fg = if (foreground) "foreground" else "background"
+        Timber.tag(TAG_BLACK_BOX)
+            .w("STALL %s duration=%dms %s route=%s%s", level, durationMs, fg, route, cpu?.let { " cpu=$it" } ?: "")
+    }
+
+    private const val TAG_BLACK_BOX = "BlackBox"
 }

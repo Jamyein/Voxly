@@ -6,26 +6,23 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.voxly.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import timber.log.Timber
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import timber.log.Timber
 
-/**
- * Handles sharing of lyrics poster images with preview support.
- */
+/** 海报分享 / 保存。压缩与文件写入全部在 Dispatchers.IO，调用方不阻塞主线程。 */
 object LyricsPosterShare {
 
     private const val POSTER_FOLDER = "lyrics_posters"
 
-    /**
-     * 导出格式选项。
-     */
     enum class PosterExportFormat(val displayName: String, val fileExtension: String, val mimeType: String) {
         PNG("PNG", "png", "image/png"),
         JPEG("JPEG", "jpg", "image/jpeg");
@@ -36,141 +33,76 @@ object LyricsPosterShare {
         }
     }
 
-    /**
-     * Shares a lyrics poster bitmap to other apps with image preview.
-     *
-     * @param context Android context
-     * @param bitmap The poster bitmap to share
-     * @param title Song title for naming the share
-     * @param format Export format (PNG / JPEG)
-     * @param quality Compression quality (0-100); JPEG 建议 90
-     */
-    fun sharePoster(
-        context: Context,
-        bitmap: Bitmap,
-        title: String,
-        format: PosterExportFormat = PosterExportFormat.PNG,
-        quality: Int = 100
-    ) {
-        // Save full resolution image
-        val posterFile = saveBitmapToCache(context, bitmap, title, "lyrics_poster.${format.fileExtension}", format, quality)
-        val posterUri = getUriForFile(context, posterFile)
-
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = format.mimeType
-
-            // Set the main image to share
-            putExtra(Intent.EXTRA_STREAM, posterUri)
-
-            // Add subject and text (optional)
-            putExtra(Intent.EXTRA_SUBJECT, "Lyrics Poster - $title")
-
-            // Use ClipData for proper image sharing with preview
-            clipData = ClipData.newUri(
-                context.contentResolver,
-                "Lyrics Poster",
-                posterUri
-            )
-
-            // Grant read permission for the URI
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-
-        // Use createChooser with the poster URI to show preview
-        val chooserIntent = Intent.createChooser(shareIntent, "Share Lyrics Poster")
-        chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        chooserIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-
-        context.startActivity(chooserIntent)
-    }
-
-    /**
-     * Saves bitmap to cache directory.
-     */
-    private fun saveBitmapToCache(
-        context: Context,
-        bitmap: Bitmap,
-        title: String,
-        fileName: String,
-        format: PosterExportFormat,
-        quality: Int
-    ): File {
-        val cacheDir = File(context.cacheDir, POSTER_FOLDER)
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs()
-        }
-
-        val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9\\u4e00-\\u9fa5]"), "_").take(30)
-        val finalFileName = "${sanitizedTitle}_$fileName"
-        val file = File(cacheDir, finalFileName)
-
-        FileOutputStream(file).use { out ->
-            bitmap.compress(format.toBitmapFormat(), quality, out)
-        }
-
-        return file
-    }
-    
-    /**
-     * Gets a content URI for the file using FileProvider.
-     */
-    private fun getUriForFile(context: Context, file: File): Uri {
-        return FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-    }
-
-    /**
-     * Saves a lyrics poster bitmap to device gallery (Pictures/Voxly/).
-     *
-     * @param context Android context
-     * @param bitmap The poster bitmap to save
-     * @param title Song title for naming the file
-     * @param format Export format (PNG / JPEG)
-     * @param quality Compression quality (0-100); JPEG 建议 90
-     * @param onSaved Callback with the saved file URI (null if failed)
-     */
-    fun savePosterToGallery(
+    suspend fun sharePoster(
         context: Context,
         bitmap: Bitmap,
         title: String,
         format: PosterExportFormat = PosterExportFormat.PNG,
         quality: Int = 100,
-        onSaved: (Uri?) -> Unit
-    ) {
-        try {
-            val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9\\u4e00-\\u9fa5]"), "_").take(30)
-            val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            val fileName = "${sanitizedTitle}_$timeStamp.${format.fileExtension}"
+    ) = withContext(Dispatchers.IO) {
+        val file = saveToCache(context, bitmap, title, format, quality)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = format.mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "${context.getString(R.string.share_lyrics_poster)} - $title")
+            clipData = ClipData.newUri(context.contentResolver, "Lyrics Poster", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, context.getString(R.string.share_poster)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        withContext(Dispatchers.Main) { context.startActivity(chooser) }
+    }
 
-            val contentValues = ContentValues().apply {
+    suspend fun savePosterToGallery(
+        context: Context,
+        bitmap: Bitmap,
+        title: String,
+        format: PosterExportFormat = PosterExportFormat.PNG,
+        quality: Int = 100,
+    ): Uri? = withContext(Dispatchers.IO) {
+        try {
+            val fileName = "${safeName(title)}_${timestamp()}.${format.fileExtension}"
+            val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Voxly")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
-
-            val uri = context.contentResolver.insert(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                contentValues
-            )
-
-            uri?.let { imageUri ->
-                context.contentResolver.openOutputStream(imageUri)?.use { outputStream ->
-                    bitmap.compress(format.toBitmapFormat(), quality, outputStream)
-                }
-
-                contentValues.clear()
-                contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
-                context.contentResolver.update(imageUri, contentValues, null, null)
-
-                onSaved(imageUri)
-            } ?: onSaved(null)
+            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@withContext null
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(format.toBitmapFormat(), quality, out)
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            context.contentResolver.update(uri, values, null, null)
+            uri
         } catch (e: Exception) {
             Timber.e(e, "Failed to save poster to gallery")
-            onSaved(null)
+            null
         }
     }
+
+    /** 加时间戳，避免同名歌曲反复分享覆盖同一个缓存文件。 */
+    private fun saveToCache(
+        context: Context,
+        bitmap: Bitmap,
+        title: String,
+        format: PosterExportFormat,
+        quality: Int,
+    ): File {
+        val dir = File(context.cacheDir, POSTER_FOLDER).apply { if (!exists()) mkdirs() }
+        val file = File(dir, "${safeName(title)}_${timestamp()}.${format.fileExtension}")
+        FileOutputStream(file).use { out -> bitmap.compress(format.toBitmapFormat(), quality, out) }
+        return file
+    }
+
+    private fun safeName(title: String): String =
+        title.replace(Regex("[^a-zA-Z0-9\\u4e00-\\u9fa5]"), "_").take(30)
+
+    private fun timestamp(): String =
+        SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.getDefault()).format(Date())
 }

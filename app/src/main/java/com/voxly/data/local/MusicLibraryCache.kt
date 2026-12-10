@@ -44,6 +44,9 @@ class MusicLibraryCache @Inject constructor(
 ) {
     companion object {
         private const val TAG = "MusicLibraryCache"
+
+        /** SQLite bind-variable ceiling for `path IN (...)` marker lookups. */
+        private const val USER_EDIT_QUERY_CHUNK = 500
     }
     
     private val gson = Gson()
@@ -105,6 +108,34 @@ class MusicLibraryCache @Inject constructor(
     private fun invalidateHotCache() {
         synchronized(hotCacheLock) {
             hotAudioFiles = null
+        }
+    }
+
+    /**
+     * Replaces or removes one hot-cache entry in place.
+     *
+     * Single-file writes used to invalidate the whole hot cache, so the very next
+     * read re-materialized every row from Room (a full `SELECT *` + N object
+     * maps) — once per save, and once per file in a batch. Patching keeps the
+     * resident list and touches one entry. Returns false when the entry is not
+     * found by its stored path (normalization mismatch), so the caller falls back
+     * to a full invalidation and a stale entry can never survive.
+     */
+    private fun patchHotCacheEntry(updated: AudioFile? = null, removedPath: String? = null): Boolean {
+        val target = updated?.path ?: removedPath ?: return true
+        synchronized(hotCacheLock) {
+            val existing = hotAudioFilesRef.get() ?: return true
+            val index = existing.indexOfFirst { it.path == target }
+            if (index < 0) return false
+            val patched = ArrayList<AudioFile>(existing.size)
+            existing.forEachIndexed { i, file ->
+                when {
+                    i != index -> patched.add(file)
+                    updated != null -> patched.add(updated)
+                }
+            }
+            hotAudioFilesRef = java.lang.ref.SoftReference(patched)
+            return true
         }
     }
 
@@ -248,8 +279,12 @@ class MusicLibraryCache @Inject constructor(
         audioFileDao.getContentFingerprint()
     }
 
-    /** Persists the serialized aggregate snapshot under a content fingerprint. */
-    suspend fun saveAggregateSnapshot(
+    /** Paths marked for a one-time metadata re-read (cached file mtime unknown). */
+    suspend fun getPathsNeedingReRead(): List<String> = withContext(Dispatchers.IO) {
+        audioFileDao.getPathsNeedingReRead()
+    }
+
+    /** Persists the serialized aggregate snapshot under a content fingerprint. */    suspend fun saveAggregateSnapshot(
         fingerprint: String,
         albumsJson: String,
         artistsJson: String
@@ -286,6 +321,17 @@ class MusicLibraryCache @Inject constructor(
             return
         }
 
+        // INSERT OR REPLACE rewrites the whole row, so a freshly built entity
+        // would drop a persisted user-edit marker. Carry the existing markers
+        // forward (design doc: room数据库有效利用-设计文档.md) — otherwise a
+        // scan/enrichment batch silently re-enables background enrichment for
+        // files the user just saved.
+        val userEditMarks = audioFiles.map { it.path }
+            .distinct()
+            .chunked(USER_EDIT_QUERY_CHUNK)
+            .flatMap { chunk -> audioFileDao.getUserEditMarks(chunk) }
+            .associate { it.path to it.lastEditedByUserAt }
+
         val entities = audioFiles.map { audioFile ->
             val file = File(audioFile.path)
             val customFieldsJson = if (audioFile.metadata.customFields.isNotEmpty()) {
@@ -295,7 +341,8 @@ class MusicLibraryCache @Inject constructor(
             CachedAudioFileEntity.fromAudioFile(
                 audioFile = audioFile,
                 fileLastModified = file.lastModified(),
-                customFieldsJson = customFieldsJson
+                customFieldsJson = customFieldsJson,
+                lastEditedByUserAt = userEditMarks[audioFile.path]
             )
         }
 
@@ -317,7 +364,9 @@ class MusicLibraryCache @Inject constructor(
         // next full read doesn't re-materialize the whole library from Room. The
         // hot cache is only the pre-warm mapping; on a cold start it's re-read
         // from the DB (which the batch write has just updated).
-        val audioFileByPath = audioFiles.associateBy { normalizedPath(it.path) }
+        // Key by the AudioFile.path exactly as stored in the resident list (the
+        // previous normalized key could fail to match it, duplicating entries).
+        val audioFileByPath = audioFiles.associateBy { it.path }
         synchronized(hotCacheLock) {
             val existing = hotAudioFiles
             if (existing != null) {
@@ -413,9 +462,8 @@ class MusicLibraryCache @Inject constructor(
 
             audioFileDao.insert(entity)
         }
-        // Non-DB operations outside transaction - cache invalidation and state updates
-        Timber.d("syncFileToCache: inserted to DB, invalidating hotCache")
-        invalidateHotCache()
+        // Non-DB operations outside transaction - patched hot cache + state updates
+        if (!patchHotCacheEntry(updated = normalized)) invalidateHotCache()
 
         val albumKey = CacheChangeKeys.extractAlbumKey(normalized)
         _changeFlow.tryEmit(
@@ -440,7 +488,9 @@ class MusicLibraryCache @Inject constructor(
     private suspend fun markFileAsEditedByUserInternal(filePath: String) {
         val normalized = normalizedPath(filePath)
         audioFileDao.updateLastEditedByUserAt(normalized, System.currentTimeMillis())
-        invalidateHotCache()
+        // The marker is entity-only (AudioFile does not carry it), so the hot
+        // cache stays valid; invalidating it here forced a full re-read on the
+        // next access for a field nothing reads from the hot list.
         bumpCacheVersion()
         Timber.i("markFileAsEditedByUser: path=$normalized")
     }
@@ -462,7 +512,7 @@ class MusicLibraryCache @Inject constructor(
 
         audioFileDao.deleteByPath(normalized)
         artistLinkDao.deleteByTrackId(normalized)
-        invalidateHotCache()
+        if (!patchHotCacheEntry(removedPath = normalized)) invalidateHotCache()
 
         _changeFlow.tryEmit(
             CacheChange.FileDeleted(
@@ -494,7 +544,8 @@ class MusicLibraryCache @Inject constructor(
 
             audioFileDao.deleteByPaths(normalized)
             artistLinkDao.deleteByTrackIds(normalized)
-            invalidateHotCache()
+            val patched = normalized.all { path -> patchHotCacheEntry(removedPath = path) }
+            if (!patched) invalidateHotCache()
 
             _changeFlow.tryEmit(
                 CacheChange.FilesBatchUpdated(
@@ -520,6 +571,7 @@ class MusicLibraryCache @Inject constructor(
             invalidateHotCache()
             bumpCacheVersion()
             wasWarmedUp = false
+            _changeFlow.tryEmit(CacheChange.FullRefresh())
             Timber.i("DB: Cache cleared")
         }
     }
@@ -616,6 +668,10 @@ class MusicLibraryCache @Inject constructor(
         artistLinkDao.deleteByTrackIds(stalePaths)
         invalidateHotCache()
         bumpCacheVersion()
+        // Rows were removed without a per-row event; the aggregates must drop
+        // the deleted members (otherwise albums/artists keep showing them until
+        // the next full rebuild).
+        _changeFlow.tryEmit(CacheChange.FullRefresh())
         Timber.i(TAG, "DB cleanup: deleted ${stalePaths.size} stale files")
         stalePaths.size
     }

@@ -3,13 +3,11 @@ package com.voxly.presentation.screens.filebrowser
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,6 +63,7 @@ import com.voxly.domain.model.RootTab
 import com.voxly.presentation.components.LocalBottomBarVisibilityController
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyTopAppBar
+import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.components.chainNestedScrollConnections
 import com.voxly.presentation.components.InlineLibrarySearchOverlay
@@ -75,12 +74,13 @@ import com.voxly.presentation.components.openMetadataFor
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.navigation.MetadataEditor
+import com.voxly.presentation.navigation.RootBackTarget
+import com.voxly.presentation.navigation.RootPageBackHandler
 import com.voxly.presentation.screens.metadata.AdaptiveMetadataEditorContainer
 import com.voxly.presentation.viewmodel.LibraryScanViewModel
 import com.voxly.presentation.viewmodel.LibrarySettingsViewModel
 import com.voxly.presentation.viewmodel.LibraryViewModel
 import com.voxly.presentation.viewmodel.MetadataEditorViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -200,31 +200,40 @@ fun FileBrowserAdaptiveScreen(
 
     var fileSwitchCounter by remember { mutableIntStateOf(0) }
     val isSinglePane = navigator.scaffoldValue.primary == PaneAdaptedValue.Hidden
-    val canCloseDetailPane = !isSinglePane && navigator.currentDestination != null
+    // Expanded width renders the list only — a detail pane left over from a narrower window is
+    // not on screen and must not own back gestures (seeking an unbound scaffold freezes them).
+    val canCloseDetailPane = !isExpandedWidth && !isSinglePane && navigator.currentDestination != null
 
-    val detailPaneState = remember { SeekableTransitionState(initialState = false) }
-
-    PredictiveBackHandler(enabled = isSelectionMode || canCloseDetailPane) { progress ->
-        try {
-            progress.collect { backEvent ->
-                detailPaneState.seekTo(fraction = backEvent.progress)
-            }
-            when {
-                isSelectionMode -> {
-                    detailPaneState.animateTo(targetState = true)
-                    viewModel.clearSelection()
-                }
-                canCloseDetailPane -> {
-                    detailPaneState.animateTo(targetState = true)
-                    coroutineScope.launch {
-                        navigator.navigateBack()
-                    }
-                }
-            }
-        } catch (e: CancellationException) {
-            detailPaneState.snapTo(targetState = false)
+    // Rotation / window growth: drop the hidden pane state so back never targets an invisible
+    // detail pane (see lesson #73: predictive seek without a bound scaffold freezes the gesture).
+    LaunchedEffect(isExpandedWidth) {
+        if (isExpandedWidth && navigator.currentDestination != null) {
+            navigator.navigateBack()
         }
     }
+
+    val closeDetailPane: () -> Unit = {
+        coroutineScope.launch {
+            fileSwitchCounter++
+            navigator.navigateBack()
+        }
+    }
+
+    RootPageBackHandler(
+        targets = listOf(
+            // Selection mode sits above the pane: back exits selection without moving the pane.
+            RootBackTarget(
+                isActive = isSelectionMode,
+                onBack = { viewModel.clearSelection() },
+            ),
+            RootBackTarget(
+                isActive = canCloseDetailPane,
+                onProgress = { navigator.seekBack(fraction = it) },
+                onCancel = { navigator.seekBack(fraction = 0f) },
+                onBack = closeDetailPane,
+            ),
+        )
+    )
 
     val listPaneContent: @Composable () -> Unit = {
         FileBrowserListPane(
@@ -367,12 +376,6 @@ private fun FileBrowserListPane(
     var isSortExpanded by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
-    // Force the top bar fully expanded while the search panel is open, so the
-    // panel position under it never jumps when the bar was previously collapsed.
-    LaunchedEffect(searchActive) {
-        if (searchActive) scrollBehavior.state.heightOffset = 0f
-    }
-
     Column(modifier = modifier) {
         VoxlyTopAppBar(
             large = true,
@@ -486,6 +489,7 @@ private fun FileBrowserListPane(
                     SmallFloatingActionButton(
                         onClick = {
                             coroutineScope.launch {
+                                launch { scrollBehavior.animateExpand() }
                                 listState.animateScrollToItem(0)
                             }
                         },

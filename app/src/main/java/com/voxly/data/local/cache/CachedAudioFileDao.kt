@@ -75,7 +75,41 @@ interface CachedAudioFileDao {
      */
     @Query("SELECT path, fileLastModifiedAt FROM cached_audio_files")
     suspend fun getFilePathsWithModificationTimes(): List<FilePathWithModification>
-    
+
+    /**
+     * Paths whose cached file mtime is unknown (0).
+     *
+     * The v19 album migration marks rows whose ALBUM may have been fabricated from the
+     * parent folder name (MediaStore synthesizes it for untagged files). Such rows must
+     * be re-read once so a real ALBUM tag is restored; the re-read writes the real mtime
+     * and clears the marker.
+     */
+    @Query("SELECT path FROM cached_audio_files WHERE fileLastModifiedAt = 0")
+    suspend fun getPathsNeedingReRead(): List<String>
+
+    /**
+     * User-edit markers for the given paths (only rows that carry one).
+     *
+     * Batch cache writes use INSERT OR REPLACE, which rewrites the whole row
+     * from freshly built entities and would otherwise clear
+     * [CachedAudioFileEntity.lastEditedByUserAt]; the write path reads these
+     * first and carries the markers into the new rows so background enrichment
+     * cannot overwrite a user save.
+     */
+    @Query("""
+        SELECT path, lastEditedByUserAt FROM cached_audio_files
+        WHERE path IN (:paths) AND lastEditedByUserAt IS NOT NULL
+    """)
+    suspend fun getUserEditMarks(paths: List<String>): List<UserEditMark>
+
+    /**
+     * Data class for a persisted user-edit marker.
+     */
+    data class UserEditMark(
+        val path: String,
+        val lastEditedByUserAt: Long?
+    )
+
     /**
      * Data class for file path with modification time.
      */

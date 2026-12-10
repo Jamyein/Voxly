@@ -48,10 +48,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.R
@@ -95,10 +99,6 @@ fun MetadataEditorScreen(
     coverTag: String? = null,
     sharedElementKey: String? = null,
     coverUri: String? = null,
-    pendingOnlineLyrics: String? = null,
-    onConsumePendingOnlineLyrics: () -> Unit = {},
-    pendingOnlineCoverArt: ByteArray? = null,
-    onConsumePendingOnlineCoverArt: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -148,18 +148,6 @@ fun MetadataEditorScreen(
     LaunchedEffect(Unit) {
         Timber.d("MetadataEditorScreen: checking pending online metadata for filePath=$filePath")
         viewModel.tryApplyPendingOnlineMetadata()
-    }
-
-    LaunchedEffect(pendingOnlineLyrics) {
-        val lyricsText = pendingOnlineLyrics ?: return@LaunchedEffect
-        viewModel.updateMetadataField(MetadataField.LYRICS, lyricsText)
-        onConsumePendingOnlineLyrics()
-    }
-
-    LaunchedEffect(pendingOnlineCoverArt) {
-        val coverBytes = pendingOnlineCoverArt ?: return@LaunchedEffect
-        viewModel.updateAlbumArt(coverBytes)
-        onConsumePendingOnlineCoverArt()
     }
 
     var pendingMediaStoreIntentSender by remember { mutableStateOf<android.content.IntentSender?>(null) }
@@ -235,16 +223,35 @@ fun MetadataEditorScreen(
     val floatingToolbarScrollBehavior = FloatingToolbarDefaults.exitAlwaysScrollBehavior(
         exitDirection = FloatingToolbarExitDirection.Bottom
     )
+    val lyricsScrolling = remember { mutableStateOf(false) }
+    // 悬浮工具栏按 consumed.y 显隐；歌词内部滚动的 consumed 会传到 Scaffold，这里按来源标记拦掉
+    val toolbarScrollConnection = remember(floatingToolbarScrollBehavior) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val fromLyrics = lyricsScrolling.value
+                lyricsScrolling.value = false
+                return if (fromLyrics) Offset.Zero else
+                    floatingToolbarScrollBehavior.onPostScroll(consumed, available, source)
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val fromLyrics = lyricsScrolling.value
+                lyricsScrolling.value = false
+                return if (fromLyrics) available else
+                    floatingToolbarScrollBehavior.onPostFling(consumed, available)
+            }
+        }
+    }
 
     val currentSuccessState = uiState as? MetadataEditorUiState.Success
     val albumArtBytes = editedMetadata?.albumArt ?: currentSuccessState?.editedMetadata?.albumArt
-    val mediaStoreAlbumId = currentSuccessState?.audioFile?.mediaStoreAlbumId
+    val coverAlbumId = currentSuccessState?.audioFile?.coverAlbumId
     val isDarkTheme = isSystemInDarkTheme()
 
     val dynamicPalette by produceState<MetadataEditorDynamicPalette?>(
         initialValue = null,
         albumArtBytes,
-        mediaStoreAlbumId,
+        coverAlbumId,
         isDarkTheme,
         metadataEditorDynamicAlbumColor
     ) {
@@ -252,9 +259,9 @@ fun MetadataEditorScreen(
             value = null
             return@produceState
         }
-        val fallbackBitmap = if (albumArtBytes == null && mediaStoreAlbumId != null && mediaStoreAlbumId > 0) {
+        val fallbackBitmap = if (albumArtBytes == null && coverAlbumId != null && coverAlbumId > 0) {
             withContext(Dispatchers.IO) {
-                loadMediaStoreAlbumArt(context, mediaStoreAlbumId)
+                loadMediaStoreAlbumArt(context, coverAlbumId)
             }
         } else {
             null
@@ -270,10 +277,11 @@ fun MetadataEditorScreen(
         val backgroundColor = MaterialTheme.colorScheme.background
         val onBackgroundColor = MaterialTheme.colorScheme.onBackground
 
+        CompositionLocalProvider(LocalLyricsScrolling provides lyricsScrolling) {
         Scaffold(
             modifier = Modifier
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .nestedScroll(floatingToolbarScrollBehavior)
+                .nestedScroll(toolbarScrollConnection)
                 .background(backgroundColor),
             topBar = {
                 MetadataEditorTopAppBar(
@@ -295,7 +303,7 @@ fun MetadataEditorScreen(
                 editedMetadata = editedMetadata,
                 audioFile = (uiState as? MetadataEditorUiState.Success)?.audioFile,
                 albumArt = editedMetadata?.albumArt,
-                mediaStoreAlbumId = (uiState as? MetadataEditorUiState.Success)?.audioFile?.mediaStoreAlbumId,
+                coverAlbumId = (uiState as? MetadataEditorUiState.Success)?.audioFile?.coverAlbumId,
                 coverUri = coverUri,
                 bottomPadding = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + 80.dp,
                 modifiedFields = modifiedFields,
@@ -347,6 +355,7 @@ fun MetadataEditorScreen(
             )
         }
     }
+        }
     }
 
     MetadataEditorDialogsAndSheets(
@@ -408,7 +417,7 @@ private fun MetadataEditorScaffoldContent(
     editedMetadata: com.voxly.domain.model.AudioMetadata?,
     audioFile: com.voxly.domain.model.AudioFile?,
     albumArt: ByteArray?,
-    mediaStoreAlbumId: Long?,
+    coverAlbumId: Long?,
     coverUri: String? = null,
     bottomPadding: androidx.compose.ui.unit.Dp,
     modifiedFields: Set<MetadataField>,
@@ -477,7 +486,7 @@ private fun MetadataEditorScaffoldContent(
                     state = state,
                     editedMetadata = editedMetadata ?: state.editedMetadata,
                     albumArt = albumArt,
-                    mediaStoreAlbumId = mediaStoreAlbumId,
+                    coverAlbumId = coverAlbumId,
                     coverUri = coverUri,
                     bottomPadding = bottomPadding,
                     modifiedFields = modifiedFields,
@@ -537,7 +546,7 @@ private fun MetadataEditorSuccessContent(
     state: MetadataEditorUiState.Success,
     editedMetadata: com.voxly.domain.model.AudioMetadata,
     albumArt: ByteArray?,
-    mediaStoreAlbumId: Long?,
+    coverAlbumId: Long?,
     coverUri: String? = null,
     bottomPadding: androidx.compose.ui.unit.Dp,
     modifiedFields: Set<MetadataField>,
@@ -579,23 +588,18 @@ private fun MetadataEditorSuccessContent(
         derivedStateOf { scrollState.isScrollInProgress || scrollState.value > 0 }
     }
 
-    // MediaStore album-art URI fallback（无内嵌封面时显示）。直接传 URI 让 Coil 按显示尺寸
-    // 解码——旧实现传 300px 预解码 Bitmap，全宽封面（~340dp ≈ 900px）上 3x 上采样发虚。
-    // 优先级：albumId 有效 → MediaStore-from-id（与列表行 MediaStore 场景同 URI，命中内存缓存）；
-    // albumId 无效 → NavKey 携带的列表行同款 URI（folder/内嵌场景，命中列表行缓存）→
-    // 共享过渡首帧直接出图，无占位闪烁。albumArt（内嵌原始字节）就绪后 ByteArray 无感覆盖。
-    val coverFallbackUri = remember(coverUri, mediaStoreAlbumId, albumArt) {
-        if (albumArt == null) {
-            if (mediaStoreAlbumId != null && mediaStoreAlbumId > 0) {
-                android.content.ContentUris.withAppendedId(
-                    MEDIA_STORE_ALBUM_ART_URI,
-                    mediaStoreAlbumId
-                )
-            } else {
-                coverUri?.let { android.net.Uri.parse(it) }
-            }
-        } else {
+    // 无内嵌封面时的回退封面，按"离文件最近"的顺序（与列表行 CoverUriProvider 同一条链）：
+    // 1) NavKey 携带的列表行同款 URI（folder → 内嵌 → 专辑图；同 memoryCacheKey，共享过渡首帧直接出图）；
+    // 2) MediaStore 专辑图 —— coverAlbumId 只在专辑是真标签时非空，避免借用按文件夹名派生的专辑图。
+    // albumArt（内嵌原始字节）就绪后 ByteArray 无感覆盖。
+    val coverFallbackUri = remember(coverUri, coverAlbumId, albumArt) {
+        if (albumArt != null) {
             null
+        } else {
+            coverUri?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
+                ?: coverAlbumId?.takeIf { it > 0 }?.let { albumId ->
+                    android.content.ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
+                }
         }
     }
 

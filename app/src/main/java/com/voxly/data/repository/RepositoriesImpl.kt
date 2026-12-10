@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
 import com.voxly.core.util.Constants
+import com.voxly.core.util.PerfLog
 import com.voxly.data.local.AudioFileScanner
 import com.voxly.data.local.MusicLibraryCache
 import com.voxly.data.local.cover.CoverDiskCache
@@ -235,6 +236,24 @@ class AudioRepositoryImpl @Inject constructor(
             }
         }
 
+    override suspend fun readTagMetadata(filePath: String): AudioMetadata? =
+        withContext(Dispatchers.IO) {
+            try {
+                // bypassCache: a cache hit would return the stored (possibly legacy,
+                // MediaStore-derived) album; only a fresh TagLib read is the truth.
+                metadataProcessor.readAllMetadata(
+                    filePath = filePath,
+                    includeAlbumArt = false,
+                    bypassCache = true
+                )?.metadata
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Failed to read tag metadata for: $filePath")
+                null
+            }
+        }
+
     private fun readMediaStoreBasicMetadata(filePath: String): AudioMetadata? {
         return runCatching {
             val (selection, selectionArgs) = buildMediaStoreSelection(filePath)
@@ -304,7 +323,8 @@ class AudioRepositoryImpl @Inject constructor(
         return primary.copy(
             title = primary.title.takeIf { !it.isNullOrBlank() } ?: fallback.title,
             artist = primary.artist.takeIf { !it.isNullOrBlank() } ?: fallback.artist,
-            album = primary.album.takeIf { !it.isNullOrBlank() } ?: fallback.album,
+            // `album` is intentionally NOT taken from the fallback: MediaStore
+            // synthesizes ALBUM from the parent folder name for untagged files.
             albumArtist = primary.albumArtist.takeIf { !it.isNullOrBlank() } ?: fallback.albumArtist,
             year = primary.year.takeIf { !it.isNullOrBlank() } ?: fallback.year,
             genre = primary.genre.takeIf { !it.isNullOrBlank() } ?: fallback.genre,
@@ -337,11 +357,15 @@ class AudioRepositoryImpl @Inject constructor(
                 val oldAlbumName = oldFile?.metadata?.album
 
                 // Use TagWriteManager for Android 16 safe write with whitelist support
+                val tagWriteStart = PerfLog.now()
                 tagWriteManager.writeMetadata(normalizedFilePath, metadata).fold(
                     onSuccess = {
+                        PerfLog.took("M3/repo.tagWrite", tagWriteStart, "file=$normalizedFilePath")
                         // After metadata update, re-query MediaStore to get the CORRECT album ID
                         // because album/artist changes can result in a different MediaStore album ID
+                        val albumIdStart = PerfLog.now()
                         val correctAlbumId = audioFileScanner.queryMediaStoreAlbumId(normalizedFilePath)
+                        PerfLog.took("M3/repo.albumIdQuery", albumIdStart)
 
                         // Build the cache entry from the old entity (which holds the
                         // disk-independent fields: duration/bitrate/sampleRate/format/size)
@@ -385,7 +409,9 @@ class AudioRepositoryImpl @Inject constructor(
                             } else {
                                 updatedFile
                             }
+                            val syncStart = PerfLog.now()
                             libraryCache.syncFileToCache(fileToSync)
+                            PerfLog.took("M3/repo.cacheSync", syncStart)
                         }
                         Result.success(Unit)
                     },

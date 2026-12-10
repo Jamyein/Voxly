@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.voxly.data.local.AudioFileScanner
 import com.voxly.domain.repository.LibraryRepository
 import com.voxly.domain.repository.RefreshStrategy
+import com.voxly.data.local.AlbumLayoutMode
 import com.voxly.data.local.UiStateDataStore
 import com.voxly.domain.model.AlbumGroup
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -44,6 +45,9 @@ class AlbumViewModel @Inject constructor(
 
     /** Persisted sort option; the screen writes it via [setSortOption]. */
     val sortOption = uiStateDataStore.albumSortOption
+
+    /** Persisted layout mode; the screen writes it via [setLayoutMode]. */
+    val layoutMode = uiStateDataStore.albumLayoutMode
 
     /**
      * Mirrors the global scan activity maintained by [LibraryRepository].
@@ -104,6 +108,15 @@ class AlbumViewModel @Inject constructor(
     fun setSortOption(option: String) {
         viewModelScope.launch {
             uiStateDataStore.setAlbumSortOption(option)
+        }
+    }
+
+    /**
+     * Save album layout mode to persistent storage.
+     */
+    fun setLayoutMode(mode: AlbumLayoutMode) {
+        viewModelScope.launch {
+            uiStateDataStore.setAlbumLayoutMode(mode.name)
         }
     }
 
