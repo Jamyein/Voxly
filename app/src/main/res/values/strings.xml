@@ -49,7 +49,7 @@
     <string name="metadata_isrc">ISRC</string>
     <string name="metadata_copyright">Copyright</string>
     <string name="metadata_lyrics">Lyrics</string>
-    <string name="field_modified"> (modified)</string>
+    <string name="field_modified">" (modified)"</string>
     <string name="metadata_album_art">Album Art</string>
     <string name="metadata_bitrate">Bitrate</string>
     <string name="metadata_sample_rate">Sample Rate</string>
@@ -148,6 +148,7 @@
     <string name="cd_zoom_album_art">Zoom album artwork</string>
     <string name="cd_rotate_album_art">Rotate album artwork</string>
     <string name="cd_remove_album_art">Remove album artwork</string>
+    <string name="cd_clear_field">Clear %1$s</string>
     <string name="cd_clear_lyrics">Clear lyrics</string>
     <string name="cd_rescan_replay_gain">Rescan ReplayGain</string>
     <string name="cd_clear_replay_gain">Clear ReplayGain data</string>
@@ -256,6 +257,8 @@
     <string name="new_file_name">New file name</string>
     <string name="rename_file_failed">Rename failed</string>
     <string name="delete_file_failed">Delete failed</string>
+    <string name="rename_file_success">File renamed</string>
+    <string name="delete_file_success">File deleted</string>
     <string name="file_item_actions">File actions</string>
     <string name="fix_metadata">Fix Metadata</string>
     <string name="batch_fix_metadata">Fix Metadata</string>
@@ -764,4 +767,5 @@
     <string name="album_layout_grid">Grid</string>
     <string name="album_layout_collection">Record shelf</string>
     <string name="album_layout_label">Album layout</string>
+    <string name="alphabet_index_description">Alphabet index</string>
 </resources>

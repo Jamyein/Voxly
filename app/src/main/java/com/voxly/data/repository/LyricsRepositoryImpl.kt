@@ -469,7 +469,7 @@ class LyricsRepositoryImpl @Inject constructor(
         allResults.addAll(neteaseResults)
         allResults.addAll(qqMusicResults)
 
-        // Sort by relevance: use unified sorting logic with title/artist matching and synced lyrics bonus
+        // Sort by unified title/artist matching score and source priority
         val sortedResults = OnlineSearchSorter.sortLyrics(
             lyrics = allResults,
             title = trackName,

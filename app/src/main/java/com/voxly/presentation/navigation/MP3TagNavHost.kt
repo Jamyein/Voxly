@@ -75,10 +75,12 @@ import com.voxly.presentation.screens.metadata.OnlineCoverSearchScreen
 import com.voxly.presentation.screens.metadata.OnlineLyricsSearchScreen
 import com.voxly.presentation.screens.metadata.OnlineMetadataScreen
 import com.voxly.presentation.theme.ExpressiveAnimations
+import com.voxly.presentation.theme.LocalCoverAvatarMorphClip
 import com.voxly.presentation.theme.LocalCoverCornerMorphClip
 import com.voxly.presentation.theme.LocalCoverRowMorphClip
 import com.voxly.presentation.theme.LocalReducedMotion
 import com.voxly.presentation.theme.PageTransitionType
+import com.voxly.presentation.theme.rememberAvatarOverlayClip
 import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
 import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
 import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
@@ -183,6 +185,7 @@ private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
             CompositionLocalProvider(
                 LocalCoverRowMorphClip provides rowCoverClip,
                 LocalCoverCornerMorphClip provides cornerClip,
+                LocalCoverAvatarMorphClip provides rememberAvatarOverlayClip(),
             ) {
                 Box(modifier = blockModifier) { entry.Content() }
             }

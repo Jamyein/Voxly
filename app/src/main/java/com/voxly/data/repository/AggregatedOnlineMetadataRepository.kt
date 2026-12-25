@@ -740,7 +740,7 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
         album: String,
         settings: OnlineSourceSettings
     ): List<OnlineRelease> {
-        // 复用统一的字典序分层排序：相关性档位主导 + 数据源优先级同档生效（与 flow 路径一致）
+        // 复用统一排序：相关性档位主导 + 数据源优先级只在同档内决胜（与 flow 路径一致）
         val sorted = OnlineSearchSorter.sortReleases(
             releases = releases,
             title = "",
@@ -787,12 +787,12 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
 
         Timber.d("finalizeRecordingResults: returning ${resultsToReturn.size} recordings")
 
-        val sorted = resultsToReturn.sortedWith(
-            compareBy<OnlineRecording> { recording ->
-                if (recording.coverArtUrl.isNullOrBlank()) 1 else 0
-            }.thenBy { recording ->
-                sourcePriorityIndex(recording.source, priority)
-            }
+        // 与统一排序器保持一致：先按标题/歌手的相关性档位，再按用户来源优先级。
+        val sorted = OnlineSearchSorter.sortRecordings(
+            recordings = resultsToReturn,
+            title = title,
+            artist = artist,
+            sourcePriority = priority
         )
 
         return applyLimit(sorted, limit)
@@ -925,15 +925,4 @@ class AggregatedOnlineMetadataRepository @Inject constructor(
         return if (limit <= 0) list else list.take(limit)
     }
 
-    private fun sourcePriorityIndex(source: OnlineSource, priority: List<String>): Int {
-        val key = when (source) {
-            OnlineSource.ITUNES -> "itunes"
-            OnlineSource.MUSICBRAINZ -> "musicbrainz"
-            OnlineSource.NETEASE -> "netease"
-            OnlineSource.QQ_MUSIC -> "qq_music"
-            OnlineSource.UNKNOWN -> "unknown"
-        }
-        val index = priority.indexOf(key)
-        return if (index >= 0) index else Int.MAX_VALUE
-    }
 }

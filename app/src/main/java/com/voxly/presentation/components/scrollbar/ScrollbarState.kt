@@ -29,6 +29,13 @@ interface ScrollbarState {
     /** Index of the first fully visible item. */
     val firstVisibleIndex: Int
 
+    /**
+     * Index of the item that leads the viewport: the first visible item whose content
+     * extends past the leading content padding. Unlike [firstVisibleIndex], a sliver left
+     * inside the content padding by a programmatic jump is ignored.
+     */
+    val leadingItemIndex: Int
+
     /** Index of the last fully visible item. */
     val lastVisibleIndex: Int
 
@@ -71,6 +78,14 @@ class LazyListScrollbarState(
 
     override val firstVisibleIndex: Int by derivedStateOf {
         layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
+    }
+
+    override val leadingItemIndex: Int by derivedStateOf {
+        val info = layoutInfo
+        val threshold = info.viewportStartOffset + info.beforeContentPadding
+        info.visibleItemsInfo.firstOrNull { it.offset + it.size > threshold }?.index
+            ?: info.visibleItemsInfo.firstOrNull()?.index
+            ?: 0
     }
 
     override val lastVisibleIndex: Int by derivedStateOf {
@@ -121,6 +136,14 @@ class LazyGridScrollbarState(
 
     override val firstVisibleIndex: Int by derivedStateOf {
         layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
+    }
+
+    override val leadingItemIndex: Int by derivedStateOf {
+        val info = layoutInfo
+        val threshold = info.viewportStartOffset + info.beforeContentPadding
+        info.visibleItemsInfo.firstOrNull { it.offset.y + it.size.height > threshold }?.index
+            ?: info.visibleItemsInfo.firstOrNull()?.index
+            ?: 0
     }
 
     override val lastVisibleIndex: Int by derivedStateOf {

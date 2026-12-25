@@ -7,12 +7,17 @@ import com.voxly.domain.repository.OnlineSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class OnlineSearchSorterTest {
 
     private val sourcePriority = listOf("MusicBrainz", "iTunes", "NetEase", "QQ_Music")
 
-    // region sortRecordings tests
+    // region basic tests
 
     @Test
     fun `sortRecordings - empty list returns empty`() {
@@ -26,7 +31,22 @@ class OnlineSearchSorterTest {
     }
 
     @Test
-    fun `sortRecordings - exact match scores higher than partial match`() {
+    fun `sortLyrics - empty list returns empty`() {
+        val result = OnlineSearchSorter.sortLyrics(
+            lyrics = emptyList(),
+            title = "Test",
+            artist = "Artist",
+            sourcePriority = sourcePriority
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    // endregion
+
+    // region relevance tiers vs source priority
+
+    @Test
+    fun `strong match - exact title and artist follows source priority`() {
         val recordings = listOf(
             createRecording("Test Song", "Artist A", OnlineSource.ITUNES),
             createRecording("Test Song", "Artist A", OnlineSource.MUSICBRAINZ)
@@ -39,55 +59,12 @@ class OnlineSearchSorterTest {
             sourcePriority = sourcePriority
         )
 
-        // Both exact match, but MusicBrainz has higher priority -> should be first
         assertEquals(OnlineSource.MUSICBRAINZ, result[0].source)
         assertEquals(OnlineSource.ITUNES, result[1].source)
     }
 
     @Test
-    fun `sortRecordings - same relevance respects source priority`() {
-        val recordings = listOf(
-            createRecording("Song", "Artist", OnlineSource.QQ_MUSIC),
-            createRecording("Song", "Artist", OnlineSource.NETEASE),
-            createRecording("Song", "Artist", OnlineSource.ITUNES),
-            createRecording("Song", "Artist", OnlineSource.MUSICBRAINZ)
-        )
-
-        val result = OnlineSearchSorter.sortRecordings(
-            recordings = recordings,
-            title = "Song",
-            artist = "Artist",
-            sourcePriority = sourcePriority
-        )
-
-        // All results have same relevance, sorted by priority
-        assertEquals(OnlineSource.MUSICBRAINZ, result[0].source)
-        assertEquals(OnlineSource.ITUNES, result[1].source)
-        assertEquals(OnlineSource.NETEASE, result[2].source)
-        assertEquals(OnlineSource.QQ_MUSIC, result[3].source)
-    }
-
-    @Test
-    fun `sortRecordings - high relevance from low priority beats low relevance from high priority`() {
-        val recordings = listOf(
-            createRecording("Wrong Song", "Wrong Artist", OnlineSource.MUSICBRAINZ),  // High priority, no match
-            createRecording("Target Song", "Target Artist", OnlineSource.QQ_MUSIC)     // Low priority, exact match
-        )
-
-        val result = OnlineSearchSorter.sortRecordings(
-            recordings = recordings,
-            title = "Target Song",
-            artist = "Target Artist",
-            sourcePriority = listOf("MusicBrainz", "QQ_Music")
-        )
-
-        // Exact match should rank first despite lower source priority
-        assertEquals("Target Song", result[0].title)
-        assertEquals("Wrong Song", result[1].title)
-    }
-
-    @Test
-    fun `sortRecordings - unknown source should be ranked lower than known sources`() {
+    fun `strong match - unknown source ranked below configured sources on tie`() {
         val recordings = listOf(
             createRecording("Exact Match", "Artist", OnlineSource.UNKNOWN),
             createRecording("Exact Match", "Artist", OnlineSource.QQ_MUSIC)
@@ -100,51 +77,262 @@ class OnlineSearchSorterTest {
             sourcePriority = sourcePriority
         )
 
-        // UNKNOWN source should be ranked lower even with exact match
         assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
         assertEquals(OnlineSource.UNKNOWN, result[1].source)
     }
 
     @Test
-    fun `sortRecordings - partial title match scores lower than exact match`() {
-        val samePriority = listOf("MusicBrainz")
+    fun `priority cannot promote a prefix match above an exact match`() {
         val recordings = listOf(
-            createRecording("Song Title Extended", "Artist", OnlineSource.MUSICBRAINZ),
-            createRecording("Song Title", "Artist", OnlineSource.MUSICBRAINZ)
+            createRecording("Target Song (Live)", "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRecording("Target Song", "Target Artist", OnlineSource.QQ_MUSIC)
         )
 
         val result = OnlineSearchSorter.sortRecordings(
             recordings = recordings,
-            title = "Song Title",
-            artist = "Artist",
-            sourcePriority = samePriority
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
         )
 
-        // Exact match should rank higher than partial match when source priority is equal
-        assertEquals("Song Title", result[0].title)
+        assertEquals("Target Song", result[0].title)
     }
 
     @Test
-    fun `sortRecordings - title match has more weight than artist match`() {
+    fun `source priority decides within the good tier`() {
         val recordings = listOf(
-            createRecording("Wrong Title", "Target Artist", OnlineSource.MUSICBRAINZ),  // Artist matches
-            createRecording("Target Title", "Wrong Artist", OnlineSource.MUSICBRAINZ)   // Title matches
+            createRecording("Target Song Live", "Target Artist", OnlineSource.QQ_MUSIC),
+            createRecording("Target Song Extended", "Target Artist", OnlineSource.MUSICBRAINZ)
         )
 
         val result = OnlineSearchSorter.sortRecordings(
             recordings = recordings,
-            title = "Target Title",
+            title = "Target Song",
             artist = "Target Artist",
-            sourcePriority = listOf("MusicBrainz")
+            sourcePriority = sourcePriority
         )
 
-        // Title match should rank higher (2x weight)
-        assertEquals("Target Title", result[0].title)
+        assertEquals(OnlineSource.MUSICBRAINZ, result[0].source)
+    }
+
+    @Test
+    fun `exact title with wrong artist is only a possible match`() {
+        val recordings = listOf(
+            createRecording("Target Song", "Wrong Artist", OnlineSource.MUSICBRAINZ),
+            createRecording("Target Song", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = recordings,
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
+    }
+
+    @Test
+    fun `prefix title with exact artist beats exact title with wrong artist`() {
+        val recordings = listOf(
+            createRecording("Target Song", "Wrong Artist", OnlineSource.MUSICBRAINZ),
+            createRecording("Target Song Live", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = recordings,
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
+    }
+
+    @Test
+    fun `exact title with wrong album is good but not strong`() {
+        val releases = listOf(
+            createRelease("Target Song", "Wrong Album", "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRelease("Target Song", "Target Album", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = releases,
+            title = "Target Song",
+            artist = "Target Artist",
+            album = "Target Album",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
+    }
+
+    @Test
+    fun `all three exact fields beat a mismatched album despite source priority`() {
+        val releases = listOf(
+            createRelease("Target Song", "Wrong Album", "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRelease("Target Song", "Target Album", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = releases,
+            title = "Target Song",
+            artist = "Target Artist",
+            album = "Target Album",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
+    }
+
+    @Test
+    fun `title mismatch is unrelated even when artist and album are exact`() {
+        val releases = listOf(
+            createRelease("Target Song", "Wrong Album", "Wrong Artist", OnlineSource.QQ_MUSIC),
+            createRelease("Wrong Song", "Target Album", "Target Artist", OnlineSource.MUSICBRAINZ)
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = releases,
+            title = "Target Song",
+            artist = "Target Artist",
+            album = "Target Album",
+            sourcePriority = sourcePriority
+        )
+
+        // Exact title with a contradictory artist is still "possible"; a wrong title is unrelated.
+        assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
+    }
+
+    @Test
+    fun `title prefix with exact artist and album beats exact title with wrong artist and album`() {
+        val releases = listOf(
+            createRelease("Target Song", "Wrong Album", "Wrong Artist", OnlineSource.MUSICBRAINZ),
+            createRelease("Target Song Live", "Target Album", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = releases,
+            title = "Target Song",
+            artist = "Target Artist",
+            album = "Target Album",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
     }
 
     // endregion
 
-    // region sortReleases tests
+    // region missing fields are unknown, not contradictions
+
+    @Test
+    fun `missing album does not demote a strong match`() {
+        val releases = listOf(
+            createRelease("Target Song", null, "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRelease("Target Song", "Target Album", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = releases,
+            title = "Target Song",
+            artist = "Target Artist",
+            album = "Target Album",
+            sourcePriority = sourcePriority
+        )
+
+        // Both are strong matches; the preferred source wins instead of the one with more fields.
+        assertEquals(OnlineSource.MUSICBRAINZ, result[0].source)
+    }
+
+    @Test
+    fun `missing artist does not break a strong match`() {
+        val recordings = listOf(
+            createRecording("Target Song", "", OnlineSource.MUSICBRAINZ),
+            createRecording("Target Song", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = recordings,
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals(OnlineSource.MUSICBRAINZ, result[0].source)
+    }
+
+    // endregion
+
+    // region text matching
+
+    @Test
+    fun `punctuation and traditional differences count as exact matches`() {
+        val recordings = listOf(
+            createRecording("愛情-Song（Live）", "Artist", OnlineSource.QQ_MUSIC),
+            createRecording("爱情 song live", "Artist", OnlineSource.MUSICBRAINZ)
+        )
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = recordings,
+            title = "爱情 song live",
+            artist = "Artist",
+            sourcePriority = listOf("QQ_Music", "MusicBrainz")
+        )
+
+        assertEquals("愛情-Song（Live）", result[0].title)
+    }
+
+    @Test
+    fun `title containing the query in the middle is only a possible match`() {
+        val recordings = listOf(
+            createRecording("The Target Song Live", "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRecording("Target Song Extended", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = recordings,
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals("Target Song Extended", result[0].title)
+    }
+
+    @Test
+    fun `typo title is unrelated and loses to a real match`() {
+        val recordings = listOf(
+            createRecording("Targat Song", "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRecording("Target Song", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = recordings,
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals("Target Song", result[0].title)
+    }
+
+    @Test
+    fun `unrelated title stays below a possible match even with exact artist`() {
+        val recordings = listOf(
+            createRecording("Wrong Title", "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRecording("Target Song", "Wrong Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = recordings,
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals("Target Song", result[0].title)
+    }
 
     @Test
     fun `sortReleases - uses songTitle for matching`() {
@@ -160,7 +348,6 @@ class OnlineSearchSorterTest {
             sourcePriority = sourcePriority
         )
 
-        // Release with songTitle matching should score higher
         assertEquals("Target Song", result[0].songTitle)
     }
 
@@ -183,37 +370,161 @@ class OnlineSearchSorterTest {
 
     // endregion
 
-    // region sortLyrics tests
+    // region artist + album searches (no title query)
 
     @Test
-    fun `sortLyrics - synced lyrics get bonus points`() {
-        val lyrics = listOf(
-            createLyrics("Song", "Artist", hasSynced = false, source = "MusicBrainz"),
-            createLyrics("Song", "Artist", hasSynced = true, source = "MusicBrainz")
+    fun `metadata - both artist and album exact is strong and follows priority`() {
+        val releases = listOf(
+            createRelease(null, "Target Album", "Target Artist", OnlineSource.QQ_MUSIC),
+            createRelease(null, "Target Album", "Target Artist", OnlineSource.MUSICBRAINZ)
         )
 
-        val result = OnlineSearchSorter.sortLyrics(
-            lyrics = lyrics,
-            title = "Song",
-            artist = "Artist",
-            sourcePriority = listOf("MusicBrainz")
+        val result = OnlineSearchSorter.sortReleases(
+            releases = releases,
+            title = "",
+            artist = "Target Artist",
+            album = "Target Album",
+            sourcePriority = sourcePriority
         )
 
-        // Synced lyrics should rank higher
-        assertTrue(result[0].hasSyncedLyrics)
-        assertTrue(!result[1].hasSyncedLyrics)
+        assertEquals(OnlineSource.MUSICBRAINZ, result[0].source)
     }
 
     @Test
-    fun `sortLyrics - empty list returns empty`() {
-        val result = OnlineSearchSorter.sortLyrics(
-            lyrics = emptyList(),
-            title = "Test",
+    fun `metadata - album prefix with exact artist is good and loses to both exact`() {
+        val releases = listOf(
+            createRelease(null, "Target Album Live", "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRelease(null, "Target Album", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = releases,
+            title = "",
+            artist = "Target Artist",
+            album = "Target Album",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
+    }
+
+    @Test
+    fun `metadata - exact artist with wrong album is only possible`() {
+        val releases = listOf(
+            createRelease(null, "Wrong Album", "Target Artist", OnlineSource.MUSICBRAINZ),
+            createRelease(null, "Target Album", "Target Artist", OnlineSource.QQ_MUSIC)
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = releases,
+            title = "",
+            artist = "Target Artist",
+            album = "Target Album",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals(OnlineSource.QQ_MUSIC, result[0].source)
+    }
+
+    // endregion
+
+    // region completeness and deterministic fallback
+
+    @Test
+    fun `completeness breaks ties within the same source and tier`() {
+        val sparse = createRelease(
+            "Target Song", null, "Target Artist", OnlineSource.QQ_MUSIC,
+            id = "qq-sparse"
+        )
+        val rich = createRelease(
+            "Target Song", "Target Album", "Target Artist", OnlineSource.QQ_MUSIC,
+            id = "qq-rich",
+            year = 2003,
+            coverArtUrl = "https://example.com/cover.jpg",
+            trackNumber = 1,
+            recordLabel = "Label",
+            genre = "Pop"
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = listOf(sparse, rich),
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals("qq-rich", result[0].id)
+    }
+
+    @Test
+    fun `completeness does not override source priority`() {
+        val preferredSparse = createRelease(
+            "Target Song", null, "Target Artist", OnlineSource.MUSICBRAINZ,
+            id = "mb-sparse"
+        )
+        val completeFallback = createRelease(
+            "Target Song", "Target Album", "Target Artist", OnlineSource.QQ_MUSIC,
+            id = "qq-rich",
+            year = 2003,
+            coverArtUrl = "https://example.com/cover.jpg",
+            trackNumber = 1,
+            recordLabel = "Label",
+            genre = "Pop"
+        )
+
+        val result = OnlineSearchSorter.sortReleases(
+            releases = listOf(completeFallback, preferredSparse),
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals("mb-sparse", result[0].id)
+    }
+
+    @Test
+    fun `recording completeness breaks ties within the same source and tier`() {
+        val sparse = createRecording(
+            "Target Song", "Target Artist", OnlineSource.QQ_MUSIC,
+            id = "qq-sparse"
+        )
+        val rich = createRecording(
+            "Target Song", "Target Artist", OnlineSource.QQ_MUSIC,
+            id = "qq-rich",
+            album = "Target Album",
+            year = 2003,
+            coverArtUrl = "https://example.com/cover.jpg"
+        )
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = listOf(sparse, rich),
+            title = "Target Song",
+            artist = "Target Artist",
+            sourcePriority = sourcePriority
+        )
+
+        assertEquals("qq-rich", result[0].id)
+    }
+
+    @Test
+    fun `identical candidates are ordered deterministically by stable key regardless of arrival order`() {
+        val first = createRecording("Target Song", "Artist", OnlineSource.MUSICBRAINZ, id = "b")
+        val second = createRecording("Target Song", "Artist", OnlineSource.MUSICBRAINZ, id = "a")
+
+        val result = OnlineSearchSorter.sortRecordings(
+            recordings = listOf(first, second),
+            title = "Target Song",
             artist = "Artist",
             sourcePriority = sourcePriority
         )
-        assertTrue(result.isEmpty())
+
+        assertEquals("a", result[0].id)
+        assertEquals("b", result[1].id)
     }
+
+    // endregion
+
+    // region lyrics
 
     @Test
     fun `sortLyrics - source priority works with normalized names`() {
@@ -229,13 +540,12 @@ class OnlineSearchSorterTest {
             sourcePriority = listOf("qq_music", "netease")
         )
 
-        // QQ Music should rank higher due to priority
         assertEquals("QQ Music", result[0].source)
         assertEquals("NetEase", result[1].source)
     }
 
     @Test
-    fun `sortLyrics - unknown lyrics source gets no priority bonus`() {
+    fun `sortLyrics - unknown lyrics source ranked below known source on tie`() {
         val lyrics = listOf(
             createLyrics("Exact Match", "Artist", hasSynced = true, source = "UnknownSource"),
             createLyrics("Exact Match", "Artist", hasSynced = true, source = "NetEase")
@@ -248,89 +558,26 @@ class OnlineSearchSorterTest {
             sourcePriority = listOf("netease")
         )
 
-        // Known source should rank higher
         assertEquals("NetEase", result[0].source)
         assertEquals("UnknownSource", result[1].source)
     }
 
     @Test
-    fun `sortLyrics - exact match always outranks partial match regardless of source`() {
+    fun `lyrics - synced lyrics do not affect order`() {
         val lyrics = listOf(
-            createLyrics("Target S", "Artist", hasSynced = false, source = "NetEase"),
-            createLyrics("Target Song", "Artist", hasSynced = false, source = "UnknownSource")
+            createLyrics("Song", "Artist", hasSynced = false, source = "MusicBrainz"),
+            createLyrics("Song", "Artist", hasSynced = true, source = "MusicBrainz")
         )
 
         val result = OnlineSearchSorter.sortLyrics(
             lyrics = lyrics,
-            title = "Target Song",
-            artist = "Artist",
-            sourcePriority = listOf("netease")
-        )
-
-        // 字典序分层：相关性档位绝对主导（tier 0 exact > tier 1 prefix），
-        // 源优先级只在同档位内生效 —— exact match 即使来自未知源也排在最前
-        assertEquals("UnknownSource", result[0].source)
-        assertEquals("NetEase", result[1].source)
-    }
-
-    // endregion
-
-    // region levenshtein distance tests
-
-    @Test
-    fun `levenshtein - similar strings get medium score`() {
-        val recordings = listOf(
-            createRecording("Hello World", "Artist", OnlineSource.MUSICBRAINZ),
-            createRecording("Hellow World", "Artist", OnlineSource.ITUNES)
-        )
-
-        val result = OnlineSearchSorter.sortRecordings(
-            recordings = recordings,
-            title = "Hello World",
-            artist = "Artist",
-            sourcePriority = sourcePriority
-        )
-
-        // Exact match should still be first
-        assertEquals("Hello World", result[0].title)
-    }
-
-    @Test
-    fun `levenshtein - completely different strings get low score`() {
-        val samePriority = listOf("MusicBrainz")
-        val recordings = listOf(
-            createRecording("Completely Different", "Artist", OnlineSource.MUSICBRAINZ),
-            createRecording("Target Song", "Artist", OnlineSource.MUSICBRAINZ)
-        )
-
-        val result = OnlineSearchSorter.sortRecordings(
-            recordings = recordings,
-            title = "Target Song",
-            artist = "Artist",
-            sourcePriority = samePriority
-        )
-
-        // Target match should be first when source priority is equal
-        assertEquals("Target Song", result[0].title)
-    }
-
-    @Test
-    fun `levenshtein - medium similarity does not exceed exact match`() {
-        val recordings = listOf(
-            createRecording("Hello World", "Artist", OnlineSource.MUSICBRAINZ),
-            createRecording("Hellow World", "Artist", OnlineSource.MUSICBRAINZ)
-        )
-
-        val result = OnlineSearchSorter.sortRecordings(
-            recordings = recordings,
-            title = "Hello World",
+            title = "Song",
             artist = "Artist",
             sourcePriority = listOf("MusicBrainz")
         )
 
-        // Exact match must always rank first, even with same source
-        assertEquals("Hello World", result[0].title)
-        assertEquals("Hellow World", result[1].title)
+        assertTrue(!result[0].hasSyncedLyrics)
+        assertTrue(result[1].hasSyncedLyrics)
     }
 
     // endregion
@@ -340,15 +587,23 @@ class OnlineSearchSorterTest {
     private fun createRecording(
         title: String,
         artist: String,
-        source: OnlineSource
+        source: OnlineSource,
+        id: String = "id-$title-$source",
+        album: String? = null,
+        year: Int? = null,
+        duration: Int? = 180,
+        coverArtUrl: String? = null
     ): OnlineRecording {
         return OnlineRecording(
-            id = "id-$title-$source",
+            id = id,
             title = title,
             artist = artist,
-            duration = 180,
+            album = album,
+            duration = duration,
             releaseId = "release-$title",
-            source = source
+            source = source,
+            coverArtUrl = coverArtUrl,
+            year = year
         )
     }
 
@@ -357,19 +612,28 @@ class OnlineSearchSorterTest {
         albumTitle: String?,
         artist: String,
         source: OnlineSource,
-        title: String = albumTitle ?: songTitle ?: "Unknown"
+        title: String = albumTitle ?: songTitle ?: "Unknown",
+        id: String = "id-$title-$source",
+        year: Int? = null,
+        coverArtUrl: String? = null,
+        trackNumber: Int? = null,
+        recordLabel: String? = null,
+        genre: String? = null
     ): OnlineRelease {
         return OnlineRelease(
-            id = "id-$title-$source",
+            id = id,
             title = title,
             artist = artist,
-            year = null,
+            year = year,
             format = null,
             trackCount = null,
-            coverArtUrl = null,
+            coverArtUrl = coverArtUrl,
             albumTitle = albumTitle,
             songTitle = songTitle,
-            source = source
+            source = source,
+            trackNumber = trackNumber,
+            recordLabel = recordLabel,
+            genre = genre
         )
     }
 

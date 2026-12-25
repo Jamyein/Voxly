@@ -27,9 +27,9 @@ import com.voxly.R
  * duplicated color sets (library tabs, immersive details, defaults) live in
  * exactly one place.
  *
- * The metadata editor intentionally does NOT use these: it runs under a
- * dynamic-color theme whose container must follow background/onBackground from
- * the dynamic palette, so its top bar stays a bespoke implementation.
+ * The metadata editor keeps a bespoke top bar because its back button has a
+ * tighter leading inset than [VoxlyTopAppBar]; it still follows the same
+ * surface/onSurface tokens (see `MetadataEditorTopAppBar`).
  */
 enum class TopBarTheme {
     /** Library tabs: opaque surface that keeps the same color when scrolled/collapsed. */

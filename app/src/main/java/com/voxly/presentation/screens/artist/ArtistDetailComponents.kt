@@ -3,7 +3,6 @@ package com.voxly.presentation.screens.artist
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,8 +46,8 @@ import com.voxly.presentation.components.createAlbumCoverSharedElementKey
 
 import timber.log.Timber
 import com.voxly.presentation.theme.ExpressiveTypography
+import com.voxly.presentation.theme.rememberAvatarOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
-import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
 import com.voxly.presentation.theme.MaterialShapes
 import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
 
@@ -98,13 +96,10 @@ fun HeroSection(
             overflow = TextOverflow.Ellipsis,
             modifier = if (canUseSharedTransition) {
                 with(sharedTransitionScope) {
-                    // 文本共享过渡必须用 sharedBounds + scaleToBounds：按自然尺寸测量后整体缩放，
-                    // 过渡中不会重新排版（小宽度下 64sp 会省略成 "..." 再跳变完整名）。
-                    Modifier.sharedBounds(
+                    Modifier.sharedElement(
                         rememberSharedContentState(key = artistNameKey),
                         animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = rememberSharedElementTextBoundsTransform(),
-                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                        boundsTransform = rememberSharedElementBoundsTransform(),
                     )
                 }
             } else Modifier
@@ -128,7 +123,8 @@ fun HeroSection(
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .sharedElement(
                                 rememberSharedContentState(key = createArtistAvatarSharedElementKey(artistName)),
-                                animatedVisibilityScope = animatedVisibilityScope
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                clipInOverlayDuringTransition = rememberAvatarOverlayClip()
                             )
                     }
                 } else {
@@ -272,19 +268,11 @@ fun SongListItem(
                     contentDescription = audioFile.metadata.title,
                     size = 48.dp,
                     modifier = Modifier.fillMaxSize(),
+                    handoffPainter = CoverTransitionBridge.coverByPath[audioFile.path],
                     onSuccess = { result ->
                         CoverTransitionBridge.publishSource(audioFile.path, result.painter)
                     }
                 )
-                // 封面连续性桥：pop 时同步读编辑器封面 Painter（像素级同一），盖住行侧异步占位层。
-                CoverTransitionBridge.coverByPath[audioFile.path]?.let { painter ->
-                    Image(
-                        painter = painter,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
             }
         },
         content = {

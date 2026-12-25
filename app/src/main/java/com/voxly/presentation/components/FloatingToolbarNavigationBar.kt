@@ -1,6 +1,8 @@
 package com.voxly.presentation.components
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +28,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,21 +40,21 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import com.voxly.presentation.theme.rememberPageSpatialSpec
+import com.voxly.presentation.theme.rememberAnchoredMorphSpec
+import com.voxly.presentation.theme.rememberAnchoredSettleSpec
 import com.voxly.presentation.theme.VoxlyStyles
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -67,20 +68,27 @@ data class FloatingNavDestination(
     val selectedIcon: ImageVector,
 )
 
-/** Corner radius of the selection capsule (`ExpressiveShapes.ExtraLarge`). */
-private val IndicatorCorner = 28.dp
+/** Corner radius the selection capsule morphs into while it is held (a "grasped pebble"). */
+private val IndicatorGrabCorner = 18.dp
+/** How much the selection capsule swells while held, so it reads as lifted off the shell. */
+private const val IndicatorGrabScale = 1.03f
+private val BarHorizontalPadding = 6.dp
+private val BarVerticalPadding = 6.dp
+private val ItemGap = 2.dp
 
 /**
  * Floating Pill / Capsule bottom navigation bar (M3E style) with a **finger-following
  * swipe indicator**.
  *
- * A floating capsule (translucent `surfaceContainerHigh` + a draw-phase top highlight,
- * `CircleShape`) that hugs its content width (the active pill widens to fit `[icon][label]`,
- * unused indicators are icon-only) and floats above the gesture-nav inset
- * (`WindowInsets.safeDrawing` + 16 dp lift). The capsule container's visuals (shape/clip/background)
- * live in [VoxlyStyles.floatingToolbarBarStyle] via `Modifier.styleable`. Elevation is a
- * deliberately light **ambient-only** 3 dp shadow (the directional spot term is transparent),
- * with no outline border — the highlight and ambient halo are the only edge treatments.
+ * **Neutral tonal dock** — a solid neutral capsule (`surfaceContainerHigh`, `CircleShape`)
+ * that hugs its content width and floats above the gesture-nav inset
+ * (`WindowInsets.safeDrawing` + 16 dp lift). Shape and clip live in
+ * [VoxlyStyles.floatingToolbarBarStyle] via `Modifier.styleable`, and the solid fill is
+ * applied from the live composition scheme so it always matches the chip. There is no
+ * translucency, gradient, gloss or blur anywhere in the component: the dock is a quiet
+ * neutral surface layer and the selected item is the single saturated `primary` chip on top,
+ * so color is reserved for the active destination. Elevation is a light **ambient-only**
+ * 4 dp shadow.
  *
  * Smoothness: every item animates its width from one shared `previewIndex` (hovered while
  * dragging, committed target while settling, selected at rest). Width uses `fastSpatialSpec`;
@@ -91,16 +99,23 @@ private val IndicatorCorner = 28.dp
  * **Single indicator**: one fixed-width capsule is painted BEHIND the items in every state —
  * resting, dragging and settling. Items never paint a pill of their own. The bar intercepts
  * horizontal drags; the capsule centre follows the finger 1:1 and only translates between
- * items. Hovering previews the item (filled icon / active colour) with a light haptic tick.
+ * items. At rest the indicator is a flat `primary` pill; while held it morphs its corners toward
+ * [IndicatorGrabCorner] and swells by [IndicatorGrabScale], an expressive shape-morph cue
+ * that releases into the settle. Hovering previews the item (filled
+ * icon / active colour) with a light haptic tick.
  * On release the item is committed (the page switches with the usual NavDisplay transition)
- * and the capsule glides into place on the same soft page spring. A fling that starts and ends
- * on the current item steps one destination in the fling direction.
+ * and the capsule glides into place on a critically-damped spring: it lands squarely on the
+ * slot with no overshoot, because a rebound on an anchored indicator is motion without meaning.
+ * A fling that starts and ends on the current item steps one destination in the fling direction.
  *
  * M3E styling applied:
- *   - Horizontal nav items: the label sits to the RIGHT of the icon and follows the preview
- *     indicator, fading in with the effects spec while the pill widens;
- *   - Selection is carried by the solid `primary` overlay capsule only (no outline);
- *   - Active content `onPrimary`, resting `onSurfaceVariant`.
+ *   - Horizontal nav items: the label sits beside the icon and follows the preview indicator,
+ *     easing out from behind the icon while the pill widens; the active icon swells 1.08×;
+ *   - Selection is carried by the solid `primary` overlay chip only (no outline), which stays
+ *     inset in the neutral shell;
+ *   - Active content `onPrimary`, resting `onSurfaceVariant` — the neutral container layers
+ *     support the one colorful chip, and the inflated bold label keeps the active tab's
+ *     emphasis readable even for monochrome users.
  *
  * Modifier chain (insets first, then the lift):
  *
@@ -123,8 +138,8 @@ fun FloatingToolbarNavigationBar(
     modifier: Modifier = Modifier,
     style: Style = Style
 ) {
-    // Capsule container visuals (shape + clip + surfaceContainerHigh) live in
-    // VoxlyStyles.floatingToolbarBarStyle, applied through Modifier.styleable.
+    // Capsule container shape + clip live in VoxlyStyles.floatingToolbarBarStyle via
+    // Modifier.styleable; the solid fill is applied below from the live color scheme.
     val styleState = rememberUpdatedStyleState(null)
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -132,7 +147,7 @@ fun FloatingToolbarNavigationBar(
     // One shared expanded width for every item: the longest label decides it, so switching
     // expands one item by exactly what the other shrinks and the bar's edges never move.
     val textMeasurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+    val labelStyle = floatingNavLabelStyle()
     val labelWidths = remember(destinations, labelStyle, density) {
         destinations.map { destination ->
             with(density) {
@@ -144,30 +159,41 @@ fun FloatingToolbarNavigationBar(
             }
         }
     }
-    val expandedWidth = labelWidths.maxOf { it + (24 + 8).dp + (16 * 2).dp }
-    // Solid primary capsule: high-contrast selection with onPrimary content, no outline.
-    val indicatorColor = MaterialTheme.colorScheme.primary
-    // The capsule shares the tab/page spatial rhythm, so width, indicator and crossfade settle
-    // together. Reduced motion is handled by the shared page spec.
-    val settleSpec = rememberPageSpatialSpec<Float>()
+    val expandedWidth = labelWidths.maxOf {
+        it + ItemIconSize + ItemIconGap + ItemHorizontalInset * 2
+    }
+    // Read the live scheme in composition (not through the Style bridge): the in-app
+    // dynamic-color setting resolves asynchronously after first frame, so the neutral shell
+    // and the accent chip must both come from the current scheme.
+    val colorScheme = MaterialTheme.colorScheme
+    // Neutral dock layer: the elevated neutral container role, filled solidly.
+    val dockColor = colorScheme.surfaceContainerHigh
+    // Selection chip: the single saturated accent on the neutral dock.
+    val indicatorColor = colorScheme.primary
+    // Indicator motion is critically damped: the Expressive spatial tokens are under-damped
+    // and would overshoot the slot, reading as a pointless left-right wobble. Stiffness keeps
+    // the scheme's tempo; reduced motion still collapses both specs to a single frame.
+    val settleSpec = rememberAnchoredSettleSpec<Float>()
+    val grabSpec = rememberAnchoredMorphSpec<Float>()
     val flingThreshold = with(density) { 500.dp.toPx() }
 
     // Latest values captured by the long-lived pointerInput lambda below. Without these
     // the gesture handlers would keep reading the composition state of the first frame.
     val currentSelected by rememberUpdatedState(selectedIndex)
     val currentOnSelect by rememberUpdatedState(onSelect)
-
-    // Item bounds in ROOT coordinates (updated after every layout). Stored in root space
-    // so the drag layer only has to subtract the bar origin at draw time — no assumption
-    // about Row padding / Modifier.padding coordinate spaces.
-    val itemRects = remember { mutableStateMapOf<Int, Rect>() }
-    var barOrigin by remember { mutableStateOf(Offset.Zero) }
+    val layoutDirection = LocalLayoutDirection.current
+    val physicalOrder = remember(destinations.size, layoutDirection) {
+        val indices = destinations.indices.toList()
+        if (layoutDirection == LayoutDirection.Rtl) indices.asReversed() else indices
+    }
 
     var dragging by remember { mutableStateOf(false) }
     var settling by remember { mutableStateOf(false) }
     var hoveredIndex by remember { mutableIntStateOf(-1) }
     var settleTargetIndex by remember { mutableIntStateOf(-1) }
-    // Geometry of the drag layer, in root coordinates.
+    // Capsule geometry in bar-local coordinates. Derived from the Row's known layout rather
+    // than per-frame child measurement, so the indicator never chases a moving target while
+    // item widths spring toward the new selection.
     var dragRect by remember { mutableStateOf(Rect.Zero) }
     var settleFromRect by remember { mutableStateOf(Rect.Zero) }
     // "Grab point" of the drag: the finger x it started at, and the capsule centre at that
@@ -175,11 +201,18 @@ fun FloatingToolbarNavigationBar(
     // finger when the drag starts (the finger may be anywhere on the wide active pill).
     var dragAnchorX by remember { mutableFloatStateOf(0f) }
     var dragBaseCenterX by remember { mutableFloatStateOf(0f) }
+    var dragReferenceHighlight by remember { mutableIntStateOf(0) }
     // 0f = at the release point, 1f = docked on the committed item. Kept as plain state and
     // driven by `animate` so it can be reset to 0 synchronously — an Animatable would need a
     // suspend snapTo and the next frame would draw the previous run's settled value.
     var settleProgress by remember { mutableFloatStateOf(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    // 0f = at rest (full pill), 1f = held by a drag (pebble corner + scale swell).
+    val grabProgress by animateFloatAsState(
+        targetValue = if (dragging) 1f else 0f,
+        animationSpec = grabSpec,
+        label = "floatingNavIndicatorGrab",
+    )
 
     // The single source of truth for both the overlay capsule and the item highlight: the
     // hovered item while dragging, the target while settling, the committed item at rest.
@@ -189,42 +222,57 @@ fun FloatingToolbarNavigationBar(
         else -> selectedIndex
     }
 
-    /**
-     * Capsule geometry for a finger at [rootX]: the capsule keeps the shared expanded width
-     * and only follows the finger horizontally. Returns the rect (root coordinates) and the
-     * item that would be selected.
-     *
-     * Destination slots are ordered by their physical x position, not by list index, so the
-     * mapping is correct in RTL layouts too (where the first dest sits on the right).
-     */
-    fun dragGeometry(rootX: Float): Pair<Rect, Int>? {
-        if (destinations.size < 2) return null
-        val rects = ArrayList<Rect>(destinations.size)
-        for (index in destinations.indices) {
-            rects += itemRects[index] ?: return null
+    /** Static centre x (bar-local px) of the [slot]-th item from the left when [highlightedIndex] is expanded. */
+    fun physicalSlotCenterPx(slot: Int, highlightedIndex: Int): Float = with(density) {
+        val gap = ItemGap.toPx()
+        var x = BarHorizontalPadding.toPx()
+        for (s in 0 until slot) {
+            x += (if (physicalOrder[s] == highlightedIndex) expandedWidth else InactiveWidth).toPx() + gap
         }
-        val order = destinations.indices.sortedBy { rects[it].center.x }
-        val centers = FloatArray(order.size) { rects[order[it]].center.x }
-        val x = rootX.coerceIn(centers.first(), centers.last())
+        x + (if (physicalOrder[slot] == highlightedIndex) expandedWidth else InactiveWidth).toPx() / 2f
+    }
+
+    /** Static centre x (bar-local px) of [index] when [highlightedIndex] owns the expanded width. */
+    fun slotCenterPx(index: Int, highlightedIndex: Int): Float =
+        physicalSlotCenterPx(physicalOrder.indexOf(index), highlightedIndex)
+
+    /** Capsule rect (bar-local px) centred at [centerX] with the constant expanded width. */
+    fun capsuleRectAt(centerX: Float): Rect {
+        val width = with(density) { expandedWidth.toPx() }
+        val top = with(density) { BarVerticalPadding.toPx() }
+        return Rect(
+            left = centerX - width / 2f,
+            top = top,
+            right = centerX + width / 2f,
+            bottom = top + with(density) { ItemHeight.toPx() },
+        )
+    }
+
+    /** Resting capsule rect for [index], whose own width is expanded. */
+    fun targetRect(index: Int): Rect = capsuleRectAt(slotCenterPx(index, index))
+
+    /**
+     * Capsule geometry for a finger at [localX]: the capsule keeps the shared expanded width
+     * and only follows the finger horizontally. Returns the rect (bar-local coordinates) and
+     * the item that would be selected. Slot centres use [referenceHighlight] so a stationary
+     * finger never sees the capsule drift as the previewed item's width animates.
+     */
+    fun dragGeometry(localX: Float, referenceHighlight: Int): Pair<Rect, Int>? {
+        if (destinations.size < 2) return null
+        val centers = physicalOrder.indices.map { physicalSlotCenterPx(it, referenceHighlight) }
+        val x = localX.coerceIn(centers.first(), centers.last())
         var slot = 0
-        while (slot < order.size - 2 && x > centers[slot + 1]) slot++
-        val start = rects[order[slot]]
+        while (slot < centers.size - 2 && x > centers[slot + 1]) slot++
         val span = (centers[slot + 1] - centers[slot]).takeIf { it > 0f } ?: 1f
         val t = ((x - centers[slot]) / span).coerceIn(0f, 1f)
-        val width = with(density) { expandedWidth.toPx() }
-        val hovered = if (t < 0.5f) order[slot] else order[slot + 1]
-        return Rect(
-            left = x - width / 2f,
-            top = start.top,
-            right = x + width / 2f,
-            bottom = start.bottom,
-        ) to hovered
+        val hovered = if (t < 0.5f) physicalOrder[slot] else physicalOrder[slot + 1]
+        return capsuleRectAt(x) to hovered
     }
 
     /** Move the drag layer to the finger at [localX] (bar-local coordinates). */
     fun updateDrag(localX: Float) {
         val localCenter = dragBaseCenterX + (localX - dragAnchorX)
-        val geometry = dragGeometry(barOrigin.x + localCenter) ?: return
+        val geometry = dragGeometry(localCenter, dragReferenceHighlight) ?: return
         dragRect = geometry.first
         if (geometry.second != hoveredIndex) {
             hoveredIndex = geometry.second
@@ -242,13 +290,22 @@ fun FloatingToolbarNavigationBar(
         hoveredIndex = -1
     }
 
-    /** Commit [index] and slide the indicator into that item's live bounds. */
+    /** Commit [index] and slide the indicator into that item's resting geometry. */
     fun settleTo(index: Int) {
+        // Capture the capsule's current position before cancelling the settle or clearing drag
+        // state; a stale dragRect from an earlier gesture must never be reused on a tap.
+        val startCenter = when {
+            dragging && dragRect.width > 0f -> dragRect.center.x
+            settling -> lerpRect(
+                settleFromRect,
+                targetRect(settleTargetIndex),
+                settleProgress,
+            ).center.x
+            else -> targetRect(currentSelected).center.x
+        }
         settleJob?.cancel()
         val target = index.coerceIn(0, destinations.lastIndex)
-        // If the gesture ended before any drag geometry existed (a cancel on the very first
-        // frame), start the settle from the target item instead of the top-left corner.
-        settleFromRect = dragRect.takeIf { it.width > 0f } ?: itemRects[target] ?: Rect.Zero
+        settleFromRect = capsuleRectAt(startCenter)
         settleTargetIndex = target
         settleProgress = 0f
         settling = true
@@ -277,14 +334,14 @@ fun FloatingToolbarNavigationBar(
             .padding(bottom = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Capsule container: wraps the items' content width, fully-rounded. Edge definition is
-        // the ambient-only elevation below — no outline border, and the directional (spot) term
-        // is disabled because at this elevation it only smeared a grey halo under the bar.
+        // Capsule container: wraps the items' content width, fully-rounded, filled solidly
+        // from VoxlyStyles. Only the soft ambient elevation is added here; the directional
+        // (spot) shadow term is disabled because it only smeared a grey halo under the bar.
         Box(
             modifier = Modifier
                 .wrapContentWidth()
                 .shadow(
-                    elevation = 3.dp,
+                    elevation = 4.dp,
                     shape = CircleShape,
                     // The Style layer already clips to the capsule; skip the extra clip layer.
                     // Ambient term uses the platform default shadow color; only the
@@ -293,35 +350,34 @@ fun FloatingToolbarNavigationBar(
                     spotColor = Color.Transparent,
                 )
                 .styleable(styleState, VoxlyStyles.floatingToolbarBarStyle, style)
-                .drawBehind {
-                    // Top highlight over the translucent surface: a zero-cost glass cue.
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.12f), Color.Transparent),
-                        ),
-                        cornerRadius = CornerRadius(size.minDimension / 2f),
-                    )
-                }
-                .onGloballyPositioned { barOrigin = it.positionInRoot() }
+                // Solid neutral fill, drawn inside the Style's capsule clip. Kept in
+                // composition so it follows dynamic-color changes immediately.
+                .background(dockColor)
                 .pointerInput(destinations.size) {
                     val tracker = VelocityTracker()
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            // Continue from wherever the capsule currently is, even mid-settle.
+                            val startCenter = if (settling) {
+                                lerpRect(
+                                    settleFromRect,
+                                    targetRect(settleTargetIndex),
+                                    settleProgress,
+                                ).center.x
+                            } else {
+                                targetRect(currentSelected).center.x
+                            }
+                            dragReferenceHighlight = if (settling) settleTargetIndex else currentSelected
                             cancelSettle()
                             dragging = true
                             tracker.resetTracking()
                             // Grab the current capsule where it is: the drag layer continues
                             // from the selected item's exact bounds and then follows the
                             // finger's movement delta. No tick for the initial grab.
-                            val selectedRect = itemRects[currentSelected]
                             dragAnchorX = offset.x
-                            dragBaseCenterX = if (selectedRect != null) {
-                                selectedRect.center.x - barOrigin.x
-                            } else {
-                                offset.x
-                            }
-                            dragRect = selectedRect ?: Rect.Zero
-                            hoveredIndex = currentSelected
+                            dragBaseCenterX = startCenter
+                            dragRect = capsuleRectAt(startCenter)
+                            hoveredIndex = dragReferenceHighlight
                         },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
@@ -336,13 +392,12 @@ fun FloatingToolbarNavigationBar(
                             // visually expected way.
                             val velocity = tracker.calculateVelocity().x
                             if (target == currentSelected && abs(velocity) > flingThreshold) {
-                                val order = destinations.indices
-                                    .filter { itemRects.containsKey(it) }
-                                    .sortedBy { itemRects[it]?.center?.x ?: 0f }
-                                val position = order.indexOf(currentSelected)
+                                val position = physicalOrder.indexOf(currentSelected)
                                 if (position >= 0) {
                                     val step = if (velocity > 0f) 1 else -1
-                                    target = order[(position + step).coerceIn(0, order.lastIndex)]
+                                    target = physicalOrder[
+                                        (position + step).coerceIn(0, physicalOrder.lastIndex)
+                                    ]
                                 }
                             }
                             settleTo(if (target >= 0) target else currentSelected)
@@ -359,32 +414,34 @@ fun FloatingToolbarNavigationBar(
                     .drawBehind {
                         val rect = when {
                             dragging -> dragRect
-                            settling -> {
-                                val target = itemRects[settleTargetIndex] ?: return@drawBehind
-                                lerpRect(settleFromRect, target, settleProgress)
-                            }
-                            else -> itemRects[currentSelected] ?: return@drawBehind
+                            settling -> lerpRect(
+                                settleFromRect,
+                                targetRect(settleTargetIndex),
+                                settleProgress,
+                            )
+                            else -> targetRect(currentSelected)
                         }
                         if (rect.width <= 0f || rect.height <= 0f) return@drawBehind
-                        val origin = barOrigin
-                        val rawLocal = rect.translate(-origin.x, -origin.y)
-                        // Keep the indicator width constant — only its centre follows the
-                        // finger / settle interpolation, so the bar never looks like it breathes.
-                        val fixedWidth = expandedWidth.toPx()
-                        val local = Rect(
-                            left = rawLocal.center.x - fixedWidth / 2f,
-                            top = rawLocal.top,
-                            right = rawLocal.center.x + fixedWidth / 2f,
-                            bottom = rawLocal.bottom,
+                        val held = grabProgress.coerceIn(0f, 1f)
+                        // While held the capsule tightens its corners and swells slightly about
+                        // its centre — the indicator stays under the finger (centre unchanged).
+                        val scale = 1f + (IndicatorGrabScale - 1f) * held
+                        val width = rect.width * scale
+                        val height = rect.height * scale
+                        val topLeft = Offset(
+                            rect.center.x - width / 2f,
+                            rect.center.y - height / 2f,
                         )
-                        val corner = CornerRadius(
-                            minOf(local.height / 2f, IndicatorCorner.toPx())
-                        )
+                        // Rest corner is a full pill (half the height); held it tightens to the
+                        // grab corner, an expressive shape morph on the same frame as the swell.
+                        val restCorner = rect.height / 2f
+                        val grabCorner = IndicatorGrabCorner.toPx()
+                        val cornerRadiusPx = restCorner + (grabCorner - restCorner) * held
                         drawRoundRect(
                             color = indicatorColor,
-                            topLeft = local.topLeft,
-                            size = local.size,
-                            cornerRadius = corner,
+                            topLeft = topLeft,
+                            size = Size(width, height),
+                            cornerRadius = CornerRadius(cornerRadiusPx),
                         )
                     }
             )
@@ -398,42 +455,24 @@ fun FloatingToolbarNavigationBar(
                     .selectableGroup()
                     // Match the 48 dp minimum touch-target guideline while staying compact.
                     .defaultMinSize(minHeight = 48.dp)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = BarHorizontalPadding, vertical = BarVerticalPadding),
                 horizontalArrangement = Arrangement.spacedBy(
-                    space = 2.dp,
+                    space = ItemGap,
                     alignment = Alignment.CenterHorizontally,
                 ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 destinations.forEachIndexed { index, destination ->
-                    Box(
-                        modifier = Modifier.onGloballyPositioned { coordinates ->
-                            val position = coordinates.positionInRoot()
-                            val rect = Rect(
-                                left = position.x,
-                                top = position.y,
-                                right = position.x + coordinates.size.width,
-                                bottom = position.y + coordinates.size.height,
-                            )
-                            if (itemRects[index] != rect) {
-                                itemRects[index] = rect
-                            }
-                        }
-                    ) {
-                        FloatingNavBarItem(
-                            selected = index == selectedIndex,
-                            previewSelected = index == previewIndex,
-                            onClick = {
-                                cancelSettle()
-                                currentOnSelect(index)
-                            },
-                            icon = destination.icon,
-                            selectedIcon = destination.selectedIcon,
-                            label = destination.label,
-                            expandedWidth = expandedWidth,
-                            labelWidth = labelWidths[index],
-                        )
-                    }
+                    FloatingNavBarItem(
+                        selected = index == selectedIndex,
+                        previewSelected = index == previewIndex,
+                        onClick = { settleTo(index) },
+                        icon = destination.icon,
+                        selectedIcon = destination.selectedIcon,
+                        label = destination.label,
+                        expandedWidth = expandedWidth,
+                        labelWidth = labelWidths[index],
+                    )
                 }
             }
         }

@@ -1,12 +1,12 @@
 package com.voxly.presentation.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
 import androidx.compose.foundation.style.Style
@@ -69,7 +69,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -82,6 +81,7 @@ import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.theme.MaterialShapes
 import com.voxly.presentation.theme.VoxlyStyles
 import com.voxly.presentation.theme.emphasizedTitleMedium
+import com.voxly.presentation.theme.rememberChevronRotation
 import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
@@ -482,11 +482,7 @@ private fun <T> SettingsDropdownTrailing(
     onSelected: (T) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val arrowRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "settings_dropdown_arrow"
-    )
+    val arrowRotation = rememberChevronRotation(expanded, "settings_dropdown_arrow")
     val selectedLabel = options.firstOrNull { it.value == selectedValue }?.label ?: ""
     ExposedDropdownMenuBox(
         expanded = expanded,
@@ -603,8 +599,12 @@ private fun AudioFileRowCover(
             filePath = audioFile.path,
             albumId = audioFile.coverAlbumId,
             contentDescription = null,
-            size = coverSize,
+            // 与网格/详情/编辑器共用统一解码尺寸和 uri.toString() 缓存 key，
+            // 共享过渡首帧直接命中此位图，无需在动画期间重解码。
+            size = AlbumCoverDecodeSize,
             modifier = Modifier.fillMaxSize(),
+            // pop 时读目标端发布的 Painter 作为首帧，位图就绪即自动撤下，无重复绘制。
+            handoffPainter = CoverTransitionBridge.coverByPath[audioFile.path],
             // 源端发布已解码 Painter，供编辑器首帧同步取用（enter 无闪烁）。
             onSuccess = { result ->
                 CoverTransitionBridge.publishSource(audioFile.path, result.painter)
@@ -620,17 +620,6 @@ private fun AudioFileRowCover(
                 }
             }
         )
-        // 封面连续性桥：pop 时读编辑器发布的那张 Painter（像素级同一、原生解码尺寸），盖住
-        // 行侧异步重加载的占位层——overlay 首帧即编辑器封面，接管零闪烁。编辑器销毁后桥
-        // 自动清空，回落常态渲染。
-        CoverTransitionBridge.coverByPath[audioFile.path]?.let { painter ->
-            Image(
-                painter = painter,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-        }
     }
 }
 
@@ -693,10 +682,55 @@ fun AudioFileStandardRow(
         )
     },
     trailingContent = {
-        if (isSelected) Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(IconPadding))
-        else if (onAction != null) AudioFileActionsMenu(onAction)
+        AnimatedAudioFileTrailing(
+            state = when {
+                isSelected -> AudioFileTrailing.Check
+                onAction != null -> AudioFileTrailing.Menu
+                else -> AudioFileTrailing.None
+            },
+            slotSize = 48.dp,
+            checkIconModifier = Modifier.padding(IconPadding),
+            onAction = onAction
+        )
     }
 )
+}
+
+private enum class AudioFileTrailing { Check, Menu, None }
+
+/**
+ * Fixed-size trailing slot so entering/exiting selection never changes row width;
+ * only the icon itself cross-fades and scales with the M3 Expressive spring.
+ */
+@Composable
+private fun AnimatedAudioFileTrailing(
+    state: AudioFileTrailing,
+    slotSize: Dp,
+    checkIconModifier: Modifier,
+    onAction: ((AudioFileAction) -> Unit)?
+) {
+    val transform = SelectionModeTransition.contentTransform()
+    Box(
+        modifier = Modifier.size(slotSize),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        AnimatedContent(
+            targetState = state,
+            transitionSpec = { transform },
+            label = "audioFileTrailing"
+        ) { current ->
+            when (current) {
+                AudioFileTrailing.Check -> Icon(
+                    Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = checkIconModifier
+                )
+                AudioFileTrailing.Menu -> if (onAction != null) AudioFileActionsMenu(onAction)
+                AudioFileTrailing.None -> Unit
+            }
+        }
+    }
 }
 
 /**
@@ -921,9 +955,12 @@ fun AudioFileStandardRowCompact(
         )
     },
     trailingContent = {
-        if (isSelected) {
-            Icon(Icons.Default.CheckCircle, null, tint = colorScheme.primary, modifier = Modifier.size(IconSizeMedium))
-        }
+        AnimatedAudioFileTrailing(
+            state = if (isSelected) AudioFileTrailing.Check else AudioFileTrailing.None,
+            slotSize = IconSizeMedium,
+            checkIconModifier = Modifier.size(IconSizeMedium),
+            onAction = null
+        )
     }
 )
 }

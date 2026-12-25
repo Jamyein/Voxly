@@ -6,38 +6,68 @@ import com.voxly.domain.repository.OnlineRelease
 import com.voxly.domain.repository.OnlineSource
 
 /**
- * 统一的在线搜索结果排序工具
+ * 统一的在线搜索结果排序工具（封面 / 元数据 / 歌词各链路内部使用同一套规则）。
  *
- * 排序策略（字典序分层，无权重魔法数字）：
- * 排序键 = (相关性档位 tier, 数据源排名 sourceRank, 相关性细分数 relevance)
- *
- * 1. tier 绝对主导：强相关永远在弱相关之前（高相关性更靠前）
- * 2. sourceRank 同档内生效：设置页拖拽的数据源优先级（高优先级更靠前）
- * 3. relevance 同档同源内细分：相似度越高越靠前
- *
- * 等价于组合分 tier × 源数量 + sourceRank：相关性每高一档跨越全部源排名，
- * 数据源优先级只在同一相关性档位内起作用 —— 高优先级 + 高相关性 = 最靠前。
+ * 排序键按优先级依次为：
+ * 1. 相关性档位：只由标题、歌手、专辑名的匹配证据决定（强 > 较好 > 可能 > 无关）。
+ *    缺失字段按“未知”处理，不当作矛盾；查询未提供的字段不参与判断。
+ * 2. 用户来源优先级：只在同一档位内生效，不能把更低档位的结果顶上来。
+ * 3. 字段完整度：同一来源（或同优先级）内，字段更齐的结果排前。
+ * 4. 稳定兜底键：保证结果分批回流、重复排序时顺序确定。
  */
 object OnlineSearchSorter {
 
-    // 相关性匹配档位：rank 越低越相关
-    private enum class MatchTier(val rank: Int) {
-        EXACT(0),   // 完全匹配（忽略大小写 / 括号 / 简繁）
-        PREFIX(1),  // 前缀匹配
-        CONTAINS(2),// 包含匹配
-        FUZZY(3),   // 模糊匹配（Levenshtein 达到阈值）
-        NONE(4)     // 无匹配
+    /** 由弱到强排列，ordinal 越大越相关。 */
+    private enum class RelevanceTier {
+        UNRELATED,
+        POSSIBLE,
+        GOOD,
+        STRONG
     }
 
-    // 排序键（字典序）
+    /** 单个字段的匹配证据；“未知”与“矛盾”分开：来源缺字段不应被当作写错。 */
+    private enum class FieldMatch {
+        UNKNOWN,
+        MISMATCH,
+        CONTAINS,
+        PREFIX,
+        EXACT
+    }
+
+    private class Query(title: String, artist: String?, album: String?) {
+        val titleNeedle = SearchTextNormalizer.normalizeIgnoringPunctuation(title)
+        val artistNeedle = SearchTextNormalizer.normalizeIgnoringPunctuation(artist.orEmpty())
+        val albumNeedle = SearchTextNormalizer.normalizeIgnoringPunctuation(album.orEmpty())
+
+        val hasTitle = titleNeedle.isNotEmpty()
+    }
+
+    private class PriorityRanks(
+        priority: List<String>,
+        private val normalize: (String) -> String
+    ) {
+        private val ranks: Map<String, Int> =
+            priority.withIndex().associate { (index, name) -> normalize(name) to index }
+        private val fallback: Int = priority.size
+
+        fun rankOf(source: String): Int = ranks[normalize(source)] ?: fallback
+    }
+
     private data class RankKey(
-        val tier: Int,          // 相关性档位（绝对主导）
-        val sourceRank: Int,    // 数据源优先级排名（同档内）
-        val relevance: Int      // 细分数（同档同源内）
+        val tier: RelevanceTier,
+        val sourceRank: Int,
+        val completeness: Int,
+        val stableKey: String
     )
 
+    private val RANK_KEY_COMPARATOR: Comparator<RankKey> =
+        compareByDescending<RankKey> { it.tier.ordinal }
+            .thenBy { it.sourceRank }
+            .thenByDescending { it.completeness }
+            .thenBy { it.stableKey }
+
     /**
-     * 排序 OnlineRecording 列表（封面搜索）
+     * 排序 OnlineRecording 列表（封面搜索，标题 + 歌手）
      */
     fun sortRecordings(
         recordings: List<OnlineRecording>,
@@ -45,23 +75,21 @@ object OnlineSearchSorter {
         artist: String?,
         sourcePriority: List<String>
     ): List<OnlineRecording> {
-        return sortGenericItems(
+        return sortItems(
             items = recordings,
-            title = title,
-            artist = artist,
-            album = null,
-            sourcePriority = sourcePriority,
-            getTitle = { it.title },
-            getArtist = { it.artist },
-            getAlbum = { null },
-            getSource = { it.source }
+            query = Query(title, artist, album = null),
+            priorityRanks = PriorityRanks(sourcePriority) { it.lowercase() },
+            sourceOf = { it.source.name },
+            titleOf = { it.title },
+            artistOf = { it.artist },
+            albumOf = { null },
+            completenessOf = { it.completeness() },
+            stableKeyOf = { "${it.source.name}|${it.id}" }
         )
     }
 
     /**
-     * 排序 OnlineRelease 列表（元数据搜索）
-     *
-     * @param album 专辑查询词（searchByArtistAlbum 时 title 为空、album 为主查询词）
+     * 排序 OnlineRelease 列表（元数据搜索，标题 + 歌手 + 专辑）
      */
     fun sortReleases(
         releases: List<OnlineRelease>,
@@ -70,23 +98,21 @@ object OnlineSearchSorter {
         album: String? = null,
         sourcePriority: List<String>
     ): List<OnlineRelease> {
-        return sortGenericItems(
+        return sortItems(
             items = releases,
-            title = title,
-            artist = artist,
-            album = album,
-            sourcePriority = sourcePriority,
-            getTitle = { (it.songTitle ?: it.albumTitle ?: it.title).trim() },
-            getArtist = { it.artist },
-            getAlbum = { it.albumTitle ?: it.title },
-            getSource = { it.source }
+            query = Query(title, artist, album),
+            priorityRanks = PriorityRanks(sourcePriority) { it.lowercase() },
+            sourceOf = { it.source.name },
+            titleOf = { (it.songTitle ?: it.albumTitle ?: it.title).trim() },
+            artistOf = { it.artist },
+            albumOf = { it.albumTitle },
+            completenessOf = { it.completeness() },
+            stableKeyOf = { "${it.source.name}|${it.id}" }
         )
     }
 
     /**
-     * 排序 OnlineLyricsResult 列表（歌词搜索）
-     *
-     * 与通用排序一致，额外增加同步歌词加分（同档同源内细分）。
+     * 排序 OnlineLyricsResult 列表（歌词搜索，标题 + 歌手）
      */
     fun sortLyrics(
         lyrics: List<OnlineLyricsResult>,
@@ -94,196 +120,169 @@ object OnlineSearchSorter {
         artist: String?,
         sourcePriority: List<String>
     ): List<OnlineLyricsResult> {
-        if (lyrics.isEmpty()) return emptyList()
-
-        val titleNeedle = title.trim()
-        val artistNeedle = artist?.trim().orEmpty()
-        val maxPriority = sourcePriority.size.coerceAtLeast(1)
-        val priorityIndex = sourcePriority.withIndex()
-            .associate { (idx, name) -> normalizeLyricsSourceName(name) to idx }
-
-        // Decorate-sort-undecorate：每个元素只算一次排序键
-        return lyrics
-            .map { lyric ->
-                val titleMatch = matchLevel(lyric.trackName, titleNeedle)
-                val artistMatch = matchLevel(lyric.artistName, artistNeedle)
-                val sourceRank = getLyricsSourcePriorityIndex(lyric.source, priorityIndex)
-                    .let { if (it < 0) maxPriority else it }
-                val syncedBonus = if (lyric.hasSyncedLyrics) 1 else 0
-                val relevance =
-                    (lyric.trackName to titleNeedle).similarity * 3 +
-                    (lyric.artistName to artistNeedle).similarity +
-                    syncedBonus
-                lyric to RankKey(
-                    computeTier(titleMatch, artistMatch, MatchTier.NONE),
-                    sourceRank,
-                    (relevance * 1000).toInt()
-                )
-            }
-            .sortedWith(rankKeyComparator())
-            .map { it.first }
+        return sortItems(
+            items = lyrics,
+            query = Query(title, artist, album = null),
+            priorityRanks = PriorityRanks(sourcePriority, ::normalizeLyricsSourceName),
+            sourceOf = { it.source },
+            titleOf = { it.trackName },
+            artistOf = { it.artistName },
+            albumOf = { null },
+            completenessOf = { 0 },
+            stableKeyOf = { "${it.source}|${it.sourceKey.orEmpty()}|${it.id}" }
+        )
     }
 
-    /**
-     * 通用排序逻辑：字典序 (tier, sourceRank, relevance)
-     */
-    private inline fun <T> sortGenericItems(
+    private inline fun <T> sortItems(
         items: List<T>,
-        title: String,
-        artist: String?,
-        album: String?,
-        sourcePriority: List<String>,
-        crossinline getTitle: (T) -> String,
-        crossinline getArtist: (T) -> String,
-        crossinline getAlbum: (T) -> String?,
-        crossinline getSource: (T) -> OnlineSource
+        query: Query,
+        priorityRanks: PriorityRanks,
+        crossinline sourceOf: (T) -> String,
+        crossinline titleOf: (T) -> String?,
+        crossinline artistOf: (T) -> String?,
+        crossinline albumOf: (T) -> String?,
+        crossinline completenessOf: (T) -> Int,
+        crossinline stableKeyOf: (T) -> String
     ): List<T> {
         if (items.isEmpty()) return emptyList()
 
-        val titleNeedle = title.trim()
-        val artistNeedle = artist?.trim().orEmpty()
-        val albumNeedle = album?.trim().orEmpty()
-        val maxPriority = sourcePriority.size.coerceAtLeast(1)
-        val priorityIndex = sourcePriority.withIndex()
-            .associate { (idx, name) -> name.lowercase() to idx }
-
-        // Decorate-sort-undecorate：每个元素只计算一次排序键（Levenshtein 不重算），保持稳定排序。
         return items
             .map { item ->
-                val itemTitle = getTitle(item)
-                val itemArtist = getArtist(item)
-                val itemAlbum = getAlbum(item)
-
-                val titleMatch = matchLevel(itemTitle, titleNeedle)
-                val artistMatch = matchLevel(itemArtist, artistNeedle)
-                val albumMatch = if (itemAlbum != null) matchLevel(itemAlbum, albumNeedle) else MatchTier.NONE
-
-                val sourceRank = getSourcePriorityIndex(getSource(item), priorityIndex)
-                    .let { if (it < 0) maxPriority else it }
-                val relevance =
-                    (itemTitle to titleNeedle).similarity * 3 +
-                    (itemAlbum?.let { it to albumNeedle }?.similarity ?: 0.0) * 2 +
-                    (itemArtist to artistNeedle).similarity
-
-                item to RankKey(
-                    tier = computeTier(titleMatch, artistMatch, albumMatch),
-                    sourceRank = sourceRank,
-                    relevance = (relevance * 1000).toInt()
+                val key = RankKey(
+                    tier = relevanceTier(
+                        query = query,
+                        title = fieldMatch(titleOf(item), query.titleNeedle),
+                        artist = fieldMatch(artistOf(item), query.artistNeedle),
+                        album = fieldMatch(albumOf(item), query.albumNeedle)
+                    ),
+                    sourceRank = priorityRanks.rankOf(sourceOf(item)),
+                    completeness = completenessOf(item),
+                    stableKey = stableKeyOf(item)
                 )
+                item to key
             }
-            .sortedWith(rankKeyComparator())
+            .sortedWith(Comparator { a, b -> RANK_KEY_COMPARATOR.compare(a.second, b.second) })
             .map { it.first }
     }
 
     /**
-     * 相关性档位（绝对主导）：
-     * tier 0 标题完全匹配
-     * tier 1 标题前缀匹配，或专辑完全匹配
-     * tier 2 标题包含匹配，或专辑包含匹配，或歌手完全匹配
-     * tier 3 模糊匹配或仅歌手匹配
-     * tier 4 无匹配
+     * 对一个字段归一化后判定匹配程度。查询为空白时该字段不参与判断（UNKNOWN）；
+     * 候选缺失同样是 UNKNOWN，而不是矛盾。
      */
-    private fun computeTier(titleMatch: MatchTier, artistMatch: MatchTier, albumMatch: MatchTier): Int = when {
-        titleMatch.rank <= MatchTier.EXACT.rank -> 0
-        titleMatch.rank <= MatchTier.PREFIX.rank || albumMatch.rank <= MatchTier.EXACT.rank -> 1
-        titleMatch.rank <= MatchTier.CONTAINS.rank ||
-            albumMatch.rank <= MatchTier.CONTAINS.rank ||
-            artistMatch.rank <= MatchTier.EXACT.rank -> 2
-        titleMatch.rank <= MatchTier.FUZZY.rank ||
-            albumMatch.rank <= MatchTier.FUZZY.rank ||
-            artistMatch.rank <= MatchTier.CONTAINS.rank -> 3
-        else -> 4
-    }
-
-    private fun rankKeyComparator(): Comparator<Pair<Any?, RankKey>> = compareBy<Pair<Any?, RankKey>> { it.second.tier }
-        .thenBy { it.second.sourceRank }
-        .thenByDescending { it.second.relevance }
-
-    /**
-     * 计算单个字段的匹配档位
-     */
-    private fun matchLevel(haystack: String, needle: String): MatchTier {
-        if (needle.isBlank()) return MatchTier.NONE
-        if (haystack.equals(needle, ignoreCase = true)) return MatchTier.EXACT
-        if (haystack.startsWith(needle, ignoreCase = true)) return MatchTier.PREFIX
-        if (haystack.contains(needle, ignoreCase = true)) return MatchTier.CONTAINS
-
-        val similarity = levenshteinSimilarity(haystack.lowercase(), needle.lowercase())
-        return if (similarity >= 0.7) MatchTier.FUZZY else MatchTier.NONE
-    }
-
-    /** 相似度（0.0-1.0），用于同档同源内细分；needle 为空时返回 0 */
-    private val Pair<String, String>.similarity: Double
-        get() {
-            val (haystack, needle) = this
-            if (needle.isBlank()) return 0.0
-            if (haystack.equals(needle, ignoreCase = true)) return 1.0
-            if (haystack.contains(needle, ignoreCase = true)) return 0.9
-            return levenshteinSimilarity(haystack.lowercase(), needle.lowercase())
+    private fun fieldMatch(haystack: String?, needle: String): FieldMatch {
+        if (needle.isEmpty()) return FieldMatch.UNKNOWN
+        val value = SearchTextNormalizer.normalizeIgnoringPunctuation(haystack.orEmpty())
+        if (value.isEmpty()) return FieldMatch.UNKNOWN
+        return when {
+            value == needle -> FieldMatch.EXACT
+            value.startsWith(needle) -> FieldMatch.PREFIX
+            value.contains(needle) -> FieldMatch.CONTAINS
+            else -> FieldMatch.MISMATCH
         }
-
-    /**
-     * 计算两个字符串的 Levenshtein 相似度 (0.0-1.0)
-     * 1.0 = 完全相同, 0.0 = 完全不同
-     */
-    private fun levenshteinSimilarity(s1: String, s2: String): Double {
-        if (s1 == s2) return 1.0
-        if (s1.isEmpty() || s2.isEmpty()) return 0.0
-
-        val maxLen = maxOf(s1.length, s2.length)
-        val distance = levenshteinDistance(s1, s2)
-        return 1.0 - (distance.toDouble() / maxLen)
     }
 
     /**
-     * 计算 Levenshtein 编辑距离
+     * 标题在场时由标题领衔定档：
+     * - 标题完全一致且歌手、专辑均不矛盾 → 强匹配；
+     * - 标题完全一致但专辑矛盾，或标题只是前缀且无矛盾 → 较好；
+     * - 标题完全一致但歌手矛盾、标题只是包含、或标题只是前缀且另有矛盾 → 可能；
+     * - 标题对不上 → 无关。
      */
-    private fun levenshteinDistance(s1: String, s2: String): Int {
-        val len1 = s1.length
-        val len2 = s2.length
-
-        if (len1 == 0) return len2
-        if (len2 == 0) return len1
-
-        // 使用滚动数组优化空间复杂度 O(min(n,m))
-        var prev = IntArray(len2 + 1) { it }
-        var curr = IntArray(len2 + 1)
-
-        for (i in 1..len1) {
-            curr[0] = i
-            for (j in 1..len2) {
-                val cost = if (s1[i - 1] == s2[j - 1]) 0 else 1
-                curr[j] = minOf(
-                    prev[j] + 1,      // 删除
-                    curr[j - 1] + 1,  // 插入
-                    prev[j - 1] + cost // 替换
-                )
+    private fun relevanceTier(
+        query: Query,
+        title: FieldMatch,
+        artist: FieldMatch,
+        album: FieldMatch
+    ): RelevanceTier {
+        if (!query.hasTitle) {
+            return auxiliaryLedTier(artist, album)
+        }
+        return when (title) {
+            FieldMatch.EXACT -> when {
+                artist == FieldMatch.MISMATCH -> RelevanceTier.POSSIBLE
+                album == FieldMatch.MISMATCH -> RelevanceTier.GOOD
+                else -> RelevanceTier.STRONG
             }
-            val temp = prev
-            prev = curr
-            curr = temp
+            FieldMatch.PREFIX -> {
+                if (artist == FieldMatch.MISMATCH || album == FieldMatch.MISMATCH) {
+                    RelevanceTier.POSSIBLE
+                } else {
+                    RelevanceTier.GOOD
+                }
+            }
+            FieldMatch.CONTAINS -> {
+                if (artist == FieldMatch.MISMATCH) RelevanceTier.UNRELATED else RelevanceTier.POSSIBLE
+            }
+            FieldMatch.MISMATCH -> RelevanceTier.UNRELATED
+            FieldMatch.UNKNOWN -> {
+                // 查询给了标题但候选没有：只能靠歌手/专辑佐证，最高到“可能”。
+                if (artist == FieldMatch.EXACT || album == FieldMatch.EXACT) {
+                    RelevanceTier.POSSIBLE
+                } else {
+                    RelevanceTier.UNRELATED
+                }
+            }
         }
-
-        return prev[len2]
     }
 
     /**
-     * 获取数据源在优先级列表中的索引（-1 表示不在列表中）
+     * 没有标题可依时（如按“歌手 + 专辑”搜索），由歌手与专辑定档：
+     * 两者完全一致 → 强；只有部分匹配 → 较好/可能；任一矛盾则至多“可能”。
      */
-    private fun getSourcePriorityIndex(source: OnlineSource, priorityIndex: Map<String, Int>): Int {
-        return priorityIndex[source.name.lowercase()] ?: -1
+    private fun auxiliaryLedTier(artist: FieldMatch, album: FieldMatch): RelevanceTier {
+        if (artist == FieldMatch.MISMATCH || album == FieldMatch.MISMATCH) {
+            val other = if (artist == FieldMatch.MISMATCH) album else artist
+            return if (other == FieldMatch.UNKNOWN || other == FieldMatch.MISMATCH) {
+                RelevanceTier.UNRELATED
+            } else {
+                RelevanceTier.POSSIBLE
+            }
+        }
+        if (artist == FieldMatch.UNKNOWN && album == FieldMatch.UNKNOWN) {
+            return RelevanceTier.UNRELATED
+        }
+        if (artist == FieldMatch.UNKNOWN || album == FieldMatch.UNKNOWN) {
+            val single = if (artist == FieldMatch.UNKNOWN) album else artist
+            return when (single) {
+                FieldMatch.EXACT -> RelevanceTier.GOOD
+                FieldMatch.PREFIX, FieldMatch.CONTAINS -> RelevanceTier.POSSIBLE
+                else -> RelevanceTier.UNRELATED
+            }
+        }
+        if (artist == FieldMatch.EXACT && album == FieldMatch.EXACT) {
+            return RelevanceTier.STRONG
+        }
+        if (artist == FieldMatch.CONTAINS || album == FieldMatch.CONTAINS) {
+            return RelevanceTier.POSSIBLE
+        }
+        return RelevanceTier.GOOD
     }
 
-    /**
-     * 获取歌词数据源在优先级列表中的索引（-1 表示不在列表中）
-     */
-    private fun getLyricsSourcePriorityIndex(source: String, priorityIndex: Map<String, Int>): Int {
-        return priorityIndex[normalizeLyricsSourceName(source)] ?: -1
-    }
+    /** 同来源/同优先级排序时只看结果携带的元数据是否齐全，不影响相关性档位。 */
+    private fun OnlineRelease.completeness(): Int = listOf(
+        !albumTitle.isNullOrBlank(),
+        year != null,
+        !coverArtUrl.isNullOrBlank(),
+        trackNumber != null,
+        discNumber != null,
+        trackCount != null,
+        !recordLabel.isNullOrBlank(),
+        !genre.isNullOrBlank(),
+        !albumArtist.isNullOrBlank()
+    ).count { it }
 
-    /**
-     * 标准化歌词源名称
-     */
+    private fun OnlineRecording.completeness(): Int = listOf(
+        !album.isNullOrBlank(),
+        duration != null,
+        year != null,
+        !coverArtUrl.isNullOrBlank() || coverArtBytes?.isNotEmpty() == true,
+        trackNumber != null,
+        discNumber != null,
+        !recordLabel.isNullOrBlank(),
+        !genre.isNullOrBlank(),
+        !albumArtist.isNullOrBlank()
+    ).count { it }
+
     private val SOURCE_NAME_NORMALIZER = Regex("[\\s_-]+")
 
     private fun normalizeLyricsSourceName(source: String): String {

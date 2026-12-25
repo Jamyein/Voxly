@@ -235,7 +235,7 @@ class OnlineMetadataViewModel @AssistedInject constructor(
 
                 // Uniform batching: even the first rows go through the sorter, so the
                 // visible order never depends on which source answered first. Sorting
-                // runs on Dispatchers.Default (Levenshtein cost — lesson #37).
+                // runs on Dispatchers.Default (sorting cost stays off the main thread).
                 val pending = mutableListOf<OnlineRelease>()
                 var lastBatchAt = System.currentTimeMillis()
 

@@ -1,5 +1,6 @@
 package com.voxly.presentation.viewmodel
 
+import android.content.ContentUris
 import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
@@ -7,7 +8,12 @@ import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import timber.log.Timber
+import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import com.voxly.data.local.SettingsDataStore
+import com.voxly.data.local.cover.CoverPaletteIdentity
+import com.voxly.data.local.cover.CoverPaletteRepository
+import com.voxly.data.local.cover.CoverPaletteSource
+import com.voxly.data.local.cover.CoverPaletteVariants
 import com.voxly.data.local.saf.SafGrantType
 import com.voxly.data.local.saf.SafWriteAccessService
 import com.voxly.domain.model.AudioFile
@@ -85,6 +91,7 @@ class MetadataEditorViewModel @AssistedInject constructor(
     val coverSearchHelper: CoverSearchHelper,
     val replayGainHelper: ReplayGainHelper,
     private val metadataSaveCoordinator: MetadataSaveCoordinator,
+    private val coverPaletteRepository: CoverPaletteRepository,
     @Named("ApplicationScope") private val applicationScope: kotlinx.coroutines.CoroutineScope
 ) : ViewModel() {
 
@@ -108,6 +115,17 @@ class MetadataEditorViewModel @AssistedInject constructor(
             started = SharingStarted.WhileSubscribed(15000),
             initialValue = true
         )
+
+    /**
+     * Cover-derived palette for this song, resolved/cached by [CoverPaletteRepository].
+     * A list-prewarmed or persisted palette is seeded synchronously during construction so the
+     * editor's very first frame already carries the final colors — no theme swap while the
+     * shared-element transition is running.
+     */
+    private val _coverPalette = MutableStateFlow<CoverPaletteVariants?>(null)
+    val coverPalette: StateFlow<CoverPaletteVariants?> = _coverPalette.asStateFlow()
+    private var paletteJob: Job? = null
+    private var paletteIdentity: String? = null
 
     private val _uiState = MutableStateFlow<MetadataEditorUiState>(MetadataEditorUiState.Loading)
     val uiState: StateFlow<MetadataEditorUiState> = _uiState.asStateFlow()
@@ -185,12 +203,23 @@ class MetadataEditorViewModel @AssistedInject constructor(
     )
 
     /** True once the user picked/rotated/removed a cover; late online covers must not override it. */
-    private var coverArtTouchedByUser = false
+    private val _coverArtTouchedByUser = MutableStateFlow(false)
+    val coverArtTouchedByUser: StateFlow<Boolean> = _coverArtTouchedByUser.asStateFlow()
 
     init {
         // Initialize modified fields to empty - will be populated only by actual edits
         _modifiedFields.update { emptySet() }
         _hasUnsavedChanges.update { false }
+        // Seed from the cache before any async work: a prewarmed/persisted palette is available
+        // to the first composition synchronously.
+        CoverPaletteIdentity.forModel(navKey.coverUri.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            ?.let { identity ->
+                coverPaletteRepository.peek(identity)?.let { cached ->
+                    paletteIdentity = identity
+                    _coverPalette.value = cached
+                }
+            }
+        observeDynamicAlbumColorSetting()
         loadAudioFile()
         viewModelScope.launch {
             pendingMetadataHolder.pending.collect { pendingMap ->
@@ -348,7 +377,88 @@ class MetadataEditorViewModel @AssistedInject constructor(
         _lyricsTextFlow.value = metadata.lyrics
     }
 
-/**
+    /**
+     * Drives the palette lifecycle from the dynamic-color setting: skip all work while it is
+     * off, re-resolve when it is switched back on. The setting flow is collected in the VM (not
+     * the screen) so it stays hot even before the editor content reads it.
+     */
+    private fun observeDynamicAlbumColorSetting() {
+        viewModelScope.launch {
+            metadataEditorDynamicAlbumColor.collect { enabled ->
+                if (enabled) {
+                    refreshCoverPalette()
+                } else {
+                    paletteJob?.cancel()
+                    paletteJob = null
+                    paletteIdentity = null
+                    _coverPalette.value = null
+                }
+            }
+        }
+    }
+
+    /**
+     * Re-evaluates which artwork this editor should take its palette from, then serves it from
+     * cache or resolves it off the main thread. Deliberately chooses the *displayed* source so
+     * the identity matches the bitmap the list row prewarmed from:
+     * - user-edited cover -> the edited bytes;
+     * - otherwise the stable cover URI passed in the nav key (embedded/folder cover);
+     * - otherwise the album's MediaStore art URI (same URI the row rendered);
+     * - otherwise the embedded bytes loaded for display.
+     */
+    private fun refreshCoverPalette() {
+        val request = resolveCoverPaletteRequest()
+        if (request == null) {
+            paletteJob?.cancel()
+            paletteJob = null
+            paletteIdentity = null
+            _coverPalette.value = null
+            return
+        }
+        val (identity, source) = request
+        if (identity == paletteIdentity) {
+            // Same artwork: keep the current value, but pick up a cache hit if the resolve job
+            // hasn't produced anything yet (e.g. a prewarm finished while we were loading).
+            coverPaletteRepository.peek(identity)?.let { cached ->
+                if (_coverPalette.value == null) _coverPalette.value = cached
+            }
+            return
+        }
+        paletteJob?.cancel()
+        paletteIdentity = identity
+        coverPaletteRepository.peek(identity)?.let { cached ->
+            paletteJob = null
+            _coverPalette.value = cached
+            return
+        }
+        // Keep the previous palette on screen until the new one arrives (cover edits happen on
+        // a settled page, so a swap here never overlaps a transition).
+        paletteJob = viewModelScope.launch {
+            val variants = coverPaletteRepository.variants(identity, source)
+            if (paletteIdentity == identity && variants != null) {
+                _coverPalette.value = variants
+            }
+        }
+    }
+
+    private fun resolveCoverPaletteRequest(): Pair<String, CoverPaletteSource>? {
+        val bytes = _editedMetadata.value?.albumArt
+        if (_coverArtTouchedByUser.value) {
+            return bytes?.let { CoverPaletteIdentity.forBytes(it) to CoverPaletteSource.Bytes(it) }
+        }
+        val coverUri = navKey.coverUri.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        if (coverUri != null) {
+            return CoverPaletteIdentity.forModel(coverUri)?.let { it to CoverPaletteSource.ImageUri(coverUri) }
+        }
+        val albumId = (_uiState.value as? MetadataEditorUiState.Success)?.audioFile?.coverAlbumId
+        if (albumId != null && albumId > 0) {
+            val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
+            return CoverPaletteIdentity.forModel(uri)?.let { it to CoverPaletteSource.ImageUri(uri) }
+        }
+        return bytes?.let { CoverPaletteIdentity.forBytes(it) to CoverPaletteSource.Bytes(it) }
+    }
+
+    /**
      * Loads the audio file and its metadata.
      * Uses getAudioFile() to get complete audio info (bitrate, sampleRate, channels, duration)
      * from TagLib + MediaStore. Cover art is loaded asynchronously via loadCoverArtAsync().
@@ -385,6 +495,9 @@ class MetadataEditorViewModel @AssistedInject constructor(
                                 editedMetadata = metadata
                             )
                         }
+                        // Now the album id is known: lets a MediaStore-art song match the identity
+                        // its list row prewarmed.
+                        refreshCoverPalette()
 
                         // A late online cover may have arrived while the file was loading.
                         drainLateOnlineCover()
@@ -438,6 +551,8 @@ class MetadataEditorViewModel @AssistedInject constructor(
                             )
                         }
                     }
+                    // Cover bytes may be the only palette source (no URI / no album art id).
+                    refreshCoverPalette()
                 }
 
                 // Extract M3E color scheme using BitmapFactory with software bitmap config
@@ -546,10 +661,11 @@ class MetadataEditorViewModel @AssistedInject constructor(
      * @param albumArtBytes The new album art bytes
      */
     fun updateAlbumArt(albumArtBytes: ByteArray?) {
-        coverArtTouchedByUser = true
+        _coverArtTouchedByUser.value = true
         val currentMetadata = _editedMetadata.value ?: return
         val updatedMetadata = currentMetadata.copy(albumArt = albumArtBytes)
         setEditedMetadata(updatedMetadata)
+        refreshCoverPalette()
 
         viewModelScope.launch(Dispatchers.Default) {
             val colors = albumArtBytes?.let { M3EColorExtractor.extractM3EColorsFromBytes(it, 200) }
@@ -573,11 +689,14 @@ class MetadataEditorViewModel @AssistedInject constructor(
      * Skipped when the user already changed the cover in the meantime.
      */
     fun applyLateOnlineCover(albumArtBytes: ByteArray) {
-        if (coverArtTouchedByUser) return
+        if (_coverArtTouchedByUser.value) return
         val currentMetadata = _editedMetadata.value ?: return
         if (currentMetadata.albumArt?.contentEquals(albumArtBytes) == true) return
 
+        // 显示源 URI 优先：迟到的在线封面须置 touched 才会取代列表 URI 显示。
+        _coverArtTouchedByUser.value = true
         setEditedMetadata(currentMetadata.copy(albumArt = albumArtBytes))
+        refreshCoverPalette()
         viewModelScope.launch(Dispatchers.Default) {
             val colors = M3EColorExtractor.extractM3EColorsFromBytes(albumArtBytes, 200)
             _m3eColors.update { colors }

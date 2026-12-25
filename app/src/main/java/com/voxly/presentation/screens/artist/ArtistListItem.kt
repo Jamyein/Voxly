@@ -3,7 +3,6 @@ package com.voxly.presentation.screens.artist
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,8 +49,8 @@ import com.voxly.presentation.components.createArtistNameSharedElementKey
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.theme.MaterialShapes
+import com.voxly.presentation.theme.rememberAvatarOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
-import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
 import com.voxly.presentation.theme.VoxlyStyles
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
@@ -66,6 +64,7 @@ internal fun ArtistListItem(
     val avatarKey = createArtistAvatarSharedElementKey(artist.name)
     val artistNameKey = createArtistNameSharedElementKey(artist.name)
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
+    val avatarClip = rememberAvatarOverlayClip()
 
     Row(
         modifier = Modifier
@@ -82,7 +81,8 @@ internal fun ArtistListItem(
                         .clip(MaterialShapes.Sunny.toShape())
                         .sharedElement(
                             rememberSharedContentState(key = avatarKey),
-                            animatedVisibilityScope = animatedVisibilityScope
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            clipInOverlayDuringTransition = avatarClip
                         )
                 }
             } else {
@@ -100,20 +100,11 @@ internal fun ArtistListItem(
                     size = 48.dp,
                     modifier = Modifier.fillMaxSize(),
                     clipShape = MaterialShapes.Sunny.toShape(),
+                    handoffPainter = CoverTransitionBridge.coverByPath[artist.coverPath],
                     onSuccess = { result ->
                         CoverTransitionBridge.publishSource(artist.coverPath, result.painter)
                     }
                 )
-                // 封面连续性桥：pop 回列表时同步读详情页发布的 Painter（key = artist.coverPath，
-                // 与详情 HeroSection 的 coverPath 同源），盖住头像异步重加载的占位层。
-                CoverTransitionBridge.coverByPath[artist.coverPath]?.let { painter ->
-                    Image(
-                        painter = painter,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
             } else {
                 DefaultAlbumArtPlaceholder(size = 48.dp)
             }
@@ -127,11 +118,10 @@ internal fun ArtistListItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = if (canUseSharedTransition) {
                     with(sharedTransitionScope) {
-                        Modifier.sharedBounds(
+                        Modifier.sharedElement(
                             rememberSharedContentState(key = artistNameKey),
                             animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = rememberSharedElementTextBoundsTransform(),
-                            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                            boundsTransform = rememberSharedElementBoundsTransform(),
                         )
                     }
                 } else Modifier
@@ -171,6 +161,7 @@ internal fun ArtistGridItem(
     val interactionSource = remember { MutableInteractionSource() }
     // Press scale feedback is owned by VoxlyStyles.pressFeedbackStyle (Style-driven, layout/draw phase).
     val styleState = rememberUpdatedStyleState(interactionSource)
+    val avatarClip = rememberAvatarOverlayClip()
 
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -186,7 +177,8 @@ internal fun ArtistGridItem(
                         .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
                         .sharedElement(
                             rememberSharedContentState(key = avatarKey),
-                            animatedVisibilityScope = animatedVisibilityScope
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            clipInOverlayDuringTransition = avatarClip
                         )
                 }
             } else {
@@ -207,20 +199,11 @@ internal fun ArtistGridItem(
                     size = 200.dp,
                     modifier = Modifier.fillMaxSize(),
                     clipShape = MaterialShapes.Sunny.toShape(),
+                    handoffPainter = CoverTransitionBridge.coverByPath[artist.coverPath],
                     onSuccess = { result ->
                         CoverTransitionBridge.publishSource(artist.coverPath, result.painter)
                     }
                 )
-                // 封面连续性桥：pop 回网格时同步读详情页发布的 Painter（key = artist.coverPath），
-                // 盖住网格项异步重加载的 shimmer 占位层（浅色主题下呈白色遮罩闪烁）。
-                CoverTransitionBridge.coverByPath[artist.coverPath]?.let { painter ->
-                    Image(
-                        painter = painter,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
             } else {
                 Box(
                     modifier = Modifier
@@ -250,11 +233,10 @@ internal fun ArtistGridItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = if (canUseSharedTransition) {
                     with(sharedTransitionScope) {
-                        Modifier.sharedBounds(
+                        Modifier.sharedElement(
                             rememberSharedContentState(key = artistNameKey),
                             animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = rememberSharedElementTextBoundsTransform(),
-                            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                            boundsTransform = rememberSharedElementBoundsTransform(),
                         )
                     }
                 } else Modifier

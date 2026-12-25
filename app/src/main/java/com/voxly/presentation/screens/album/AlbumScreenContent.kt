@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.R
+import com.voxly.core.util.SortUtil
 import com.voxly.data.local.AlbumLayoutMode
 import com.voxly.data.local.AlbumSortOption
 import com.voxly.domain.model.AlbumGroup
@@ -65,18 +66,27 @@ import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.components.chainNestedScrollConnections
+import com.voxly.presentation.components.indexbar.AlphabetIndex
+import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
+import com.voxly.presentation.components.indexbar.LazyVerticalGridAlphabetIndexBar
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.createAlbumCoverSharedElementKey
-import com.voxly.presentation.components.createAlbumTitleSharedElementKey
-import com.voxly.presentation.components.createAlbumArtistTextSharedElementKey
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.screens.filebrowser.AlbumGridItem
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
-import com.voxly.presentation.screens.filebrowser.getLeadingCharacter
 import com.voxly.presentation.viewmodel.AlbumViewModel
 import com.voxly.presentation.viewmodel.ScrollPosition
+
+/** Adaptive grid minimum cell width for albums. */
+private val AlbumGridMinCellWidth = 160.dp
+
+/**
+ * Narrower minimum used while the A–Z index bar reserves its trailing strip: keeps two
+ * columns on 360dp-wide phones (available width 304dp) instead of collapsing to one.
+ */
+private val AlbumGridMinCellWidthWithIndex = 144.dp
 
 /** 顶栏单按钮布局切换：图标/描述指向下一个布局，点击在网格与唱片集之间切换。 */
 @Composable
@@ -342,6 +352,15 @@ internal fun AlbumTabContent(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val isYearSort = sortOption == AlbumSortOption.YEAR_DESC
+    // Album names are sorted ascending whenever the year grouping is not active.
+    val isNameSort = sortOption == null || sortOption == AlbumSortOption.NAME_ASC
+    val alphabetIndex = remember(albums, isNameSort) {
+        if (isNameSort) {
+    AlphabetIndex.build(albums) { SortUtil.indexLabel(it.name) }
+        } else {
+            AlphabetIndex.Empty
+        }
+    }
 
     // Restore the saved scroll position, unless the sort just changed (startFromTop) —
     // then the grid is (re)created at the top.
@@ -403,9 +422,13 @@ internal fun AlbumTabContent(
             } else {
                LazyVerticalGrid(
                    state = gridState,
-                    columns = GridCells.Adaptive(160.dp),
+                    columns = GridCells.Adaptive(
+                        if (isNameSort) AlbumGridMinCellWidthWithIndex else AlbumGridMinCellWidth
+                    ),
                    modifier = Modifier.fillMaxSize(),
-                   contentPadding = libraryContentPadding(),
+                   contentPadding = libraryContentPadding(
+                       end = if (isNameSort) 12.dp + AlphabetIndexBarWidth else 12.dp
+                   ),
                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
                ) {
@@ -441,16 +464,21 @@ internal fun AlbumTabContent(
         }
 
         if (!isYearSort && albums.isNotEmpty()) {
-            LazyVerticalGridScrollbar(
-                state = gridState,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp),
-                showBubble = true,
-                bubbleFormatter = { index ->
-                    albums.getOrNull(index)?.let { getLeadingCharacter(it.name) } ?: "#"
-                }
-            )
+            if (isNameSort) {
+                LazyVerticalGridAlphabetIndexBar(
+                    state = gridState,
+                    index = alphabetIndex,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            } else {
+                LazyVerticalGridScrollbar(
+                    state = gridState,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 4.dp),
+                    showBubble = true
+                )
+            }
         }
     }
 }

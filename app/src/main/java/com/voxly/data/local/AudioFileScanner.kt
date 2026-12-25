@@ -1,7 +1,7 @@
 package com.voxly.data.local
 
 import android.content.Context
-import com.voxly.core.util.SortUtil
+import com.voxly.core.util.sortedByName
 import com.voxly.data.local.metadata.TagLibMetadataProcessor
 import com.voxly.data.local.metadata.lightweight.LightweightMetadataParser
 import com.voxly.data.local.scanner.AlbumArtistAggregator
@@ -52,9 +52,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
-import java.text.Collator
 import java.util.LinkedHashMap
-import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.inject.Named
@@ -102,9 +100,6 @@ class AudioFileScanner @Inject constructor(
 
         /** Files re-read per batch by [reReadStaleMetadata]. */
         private const val STALE_REREAD_BATCH_SIZE = 200
-
-        /** Collator for Chinese pinyin sorting */
-        private val chineseCollator = SortUtil.chineseCollator
 
         fun parseTrackField(value: Int): Pair<Int?, Int?> = 
             com.voxly.domain.model.parseMediaStoreTrackField(value)
@@ -246,7 +241,7 @@ class AudioFileScanner @Inject constructor(
                         trackCount = groups.sumOf { it.files.size }
                     )
                 }
-                .sortedBy { SortUtil.toSortablePinyin(it.name) }
+                .sortedByName { it.name }
         }
         .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
@@ -257,12 +252,11 @@ class AudioFileScanner @Inject constructor(
         )
 
     private fun sortAudioFiles(files: List<AudioFile>, sortOption: FileSortOption): List<AudioFile> {
+        val descending = sortOption == FileSortOption.NAME_DESC
         return when (sortOption) {
-            FileSortOption.NAME_ASC -> files.sortedBy {
-                SortUtil.toSortablePinyin(it.metadata.getDisplayTitle(it.name))
-            }
-            FileSortOption.NAME_DESC -> files.sortedByDescending {
-                SortUtil.toSortablePinyin(it.metadata.getDisplayTitle(it.name))
+            FileSortOption.NAME_ASC,
+            FileSortOption.NAME_DESC -> files.sortedByName(descending) {
+                it.metadata.getDisplayTitle(it.name)
             }
             FileSortOption.SIZE_DESC -> files.sortedByDescending { it.size }
             FileSortOption.DURATION_DESC -> files.sortedByDescending { it.duration }
@@ -580,17 +574,17 @@ internal fun String.toDirFileSortOption(): DirFileSortOption {
     }
 }
 
-/** Directory-file sort (NAME / SIZE / DURATION), pinyin for names. */
+/** Directory-file sort (NAME / SIZE / DURATION), shared name ordering for names. */
 private fun sortAudioFiles(
     files: List<AudioFile>,
     sortOption: DirFileSortOption
 ): List<AudioFile> {
     return when (sortOption) {
-        DirFileSortOption.NAME_ASC -> files.sortedBy {
-            SortUtil.toSortablePinyin(it.metadata.getDisplayTitle(it.name))
+        DirFileSortOption.NAME_ASC -> files.sortedByName(descending = false) {
+            it.metadata.getDisplayTitle(it.name)
         }
-        DirFileSortOption.NAME_DESC -> files.sortedByDescending {
-            SortUtil.toSortablePinyin(it.metadata.getDisplayTitle(it.name))
+        DirFileSortOption.NAME_DESC -> files.sortedByName(descending = true) {
+            it.metadata.getDisplayTitle(it.name)
         }
         DirFileSortOption.SIZE_DESC -> files.sortedByDescending { it.size }
         DirFileSortOption.DURATION_DESC -> files.sortedByDescending { it.duration }

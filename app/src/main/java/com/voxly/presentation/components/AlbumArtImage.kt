@@ -26,6 +26,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.Image
+import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
@@ -33,7 +35,10 @@ import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Scale
 import com.voxly.R
+import com.voxly.data.local.cover.CoverPaletteIdentity
+import com.voxly.data.local.cover.CoverPaletteRepository
 import com.voxly.data.local.cover.CoverUriProvider
+import com.voxly.data.local.cover.coverPaletteRepository
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
 
@@ -58,8 +63,8 @@ internal fun ImageRequest.Builder.applySharedMemoryCache(
 /**
  * 专辑封面的统一目标解码尺寸（dp）。共享过渡的位图复用依赖"一个 URI 一个解码尺寸"：
  * Coil 的 MemoryCache.Key 不含尺寸、INEXACT 兼容范围是 [0.5x, 2x]，若各渲染点自行推断尺寸，
- * 详情页（240dp）会命中列表/预加载的小尺寸条目并上采样发虚。因此网格、详情、首屏预加载、
- * 滚动预加载全部引用此常量；未来调整只改这一处。
+ * 详情页（240dp）会命中列表/预加载的小尺寸条目并上采样发虚。因此列表行、网格、详情、
+ * 元数据编辑器、首屏预加载、滚动预加载全部引用此常量；未来调整只改这一处。
  */
 internal val AlbumCoverDecodeSize: Dp = 240.dp
 
@@ -123,6 +128,7 @@ fun AlbumArtImage(
     val context = LocalContext.current
     val density = LocalDensity.current
     val coverUriProvider = remember(context) { CoverUriProvider(context) }
+    val paletteRepository = remember(context) { context.coverPaletteRepository() }
 
     var model by remember(albumId, filePath, preResolvedUri) { mutableStateOf<Uri?>(preResolvedUri) }
     var isLoading by remember(albumId, filePath, preResolvedUri) { mutableStateOf(preResolvedUri == null) }
@@ -158,13 +164,13 @@ fun AlbumArtImage(
         // painter (AsyncImage has no placeholder): a blank box flashed before
         // the crossfade. Layering removes that gap by construction.
         when {
-            loadFailed -> placeholder()
             !imageLoaded && handoffPainter != null -> Image(
                 painter = handoffPainter,
                 contentDescription = contentDescription,
                 modifier = asyncModifier,
                 contentScale = contentScale
             )
+            loadFailed -> placeholder()
             !imageLoaded -> {
                 if (shimmerWhileLoading) {
                     ShimmerAlbumArtPlaceholder(isAnimating = isLoading && !loadFailed)
@@ -200,10 +206,30 @@ fun AlbumArtImage(
                     onSuccess = { result ->
                         imageLoaded = true
                         onSuccess?.invoke(result)
+                        // Warm the editor palette from the already-decoded cover while the row is
+                        // on screen: tapping in then gets its final dynamic colors on the very
+                        // first frame (no theme swap during the shared-element transition).
+                        // Fire-and-forget on a bounded background queue; the identity is
+                        // content-addressed so the editor lookup (and other rows sharing the
+                        // same artwork) hit the same entry.
+                        prewarmCoverPalette(paletteRepository, model, result.result.image)
                     }
                 )
         }
     }
+}
+
+/**
+ * Best-effort palette warmup from a loaded cover. Only software-displayable bitmaps can feed
+ * Palette; hardware bitmaps are converted on the repository's background worker.
+ */
+private fun prewarmCoverPalette(
+    repository: CoverPaletteRepository,
+    model: Any?,
+    image: Image?,
+) {
+    val bitmap = (image as? BitmapImage)?.bitmap ?: return
+    repository.prewarm(CoverPaletteIdentity.forModel(model), bitmap)
 }
 
 @Composable

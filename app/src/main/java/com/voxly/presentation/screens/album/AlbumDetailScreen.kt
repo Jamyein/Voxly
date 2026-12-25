@@ -25,8 +25,11 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
@@ -41,7 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -50,7 +55,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.res.stringResource
@@ -75,8 +79,6 @@ import com.voxly.presentation.components.openMetadataFor
 import com.voxly.presentation.viewmodel.AlbumDetailViewModel
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
-import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
-import com.voxly.presentation.theme.rememberSharedElementTitleBoundsTransform
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.screens.album.formatBitrate
 import com.voxly.presentation.screens.album.formatSampleRate
@@ -111,6 +113,8 @@ fun AlbumDetailScreen(
     val dominantColor by viewModel.dominantColor.collectAsStateWithLifecycle()
     val albumNameState = state.albumName
     val albumArtistState = state.albumArtist
+    val albumTitleKey = createAlbumTitleSharedElementKey(albumName, albumArtist)
+    val albumArtistKey = createAlbumArtistTextSharedElementKey(albumName, albumArtist)
     val albumYear = state.albumYear
     val albumBitrate = state.albumBitrate
     val albumSampleRate = state.albumSampleRate
@@ -222,6 +226,28 @@ fun AlbumDetailScreen(
                             } else null
                         }
                         val settledCoverShape = RoundedCornerShape(28.dp)
+                        var coverImageLoaded by remember(
+                            coverPath,
+                            firstFile?.path,
+                            initialCoverPath,
+                            quickCoverUri
+                        ) { mutableStateOf(false) }
+                        // Shadow appears only after the cover settles: the shared-element transition
+                        // has finished (bitmap at its final position) AND the real bitmap has drawn.
+                        // It never precedes a flying or loading cover.
+                        val coverSettled = animatedVisibilityScope
+                            ?.let { it.transition.currentState == EnterExitState.Visible }
+                            ?: true
+                        val shadowProgress = animateFloatAsState(
+                            targetValue = if (coverSettled && coverImageLoaded) 1f else 0f,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "album-cover-shadow"
+                        )
+                        val scrim = MaterialTheme.colorScheme.scrim
+                        // Lower-alpha ambient/spot colors keep the 8dp lift from reading as a hard
+                        // dark ring against the album's dominant-colour gradient.
+                        val shadowAmbient = remember(scrim) { scrim.copy(alpha = 0.30f) }
+                        val shadowSpot = remember(scrim) { scrim.copy(alpha = 0.45f) }
                         // 首帧复用网格瓦片已解码的 Painter，原图就绪后自动切换。
                         val handoffPainter = remember(initialCoverPath) {
                             CoverTransitionBridge.takeSource(initialCoverPath)
@@ -230,61 +256,77 @@ fun AlbumDetailScreen(
                             modifier = Modifier
                                 .size(AlbumCoverDecodeSize)
                                 .aspectRatio(1f)
-                                // Settled shadow/clip stay outside the recorded shared element so
-                                // the target-only shadow never flashes into the overlay on pop.
-                                .shadow(8.dp, shape = settledCoverShape)
-                                .clip(settledCoverShape)
-                                .then(
-                                    if (canUseSharedTransition) {
-                                        // The detail endpoint owns the inverse 28→12 morph. The
-                                        // row-local clip is 12→28, so it must not be reused here.
-                                        val detailCoverClip = rememberCornerMorphOverlayClip(
-                                            transition = animatedVisibilityScope.transition,
-                                            settledCornerDp = 28f,
-                                            targetCornerDp = 12f,
-                                            useLocalClip = false,
-                                        )
-                                        with(sharedTransitionScope) {
-                                            Modifier.sharedElement(
-                                                rememberSharedContentState(key = albumCoverKey),
-                                                animatedVisibilityScope = animatedVisibilityScope,
-                                                boundsTransform = rememberSharedElementBoundsTransform(),
-                                                clipInOverlayDuringTransition = detailCoverClip,
-                                            )
-                                        }
-                                    } else Modifier
-                                )
                         ) {
-                            AlbumArtImage(
-                                filePath = coverPath ?: firstFile?.path ?: initialCoverPath,
-                                albumId = (firstFile?.coverAlbumId).takeIf { it != null && it > 0 }
-                                    ?: initialCoverAlbumId,
-                                contentDescription = stringResource(R.string.album_cover),
-                                size = AlbumCoverDecodeSize,
-                                modifier = Modifier.fillMaxSize(),
-                                preResolvedUri = quickCoverUri,
-                                clipShape = settledCoverShape,
-                                handoffPainter = handoffPainter,
-                                // The shared memory cache already hands back the list page's decoded
-                                // bitmap on the first frame — a crossfade on top of the shared-element
-                                // bounds morph is just a second simultaneous animation (frame cost).
-                                crossfade = false,
-                                // 封面连续性桥：pop 回网格时瓦片同步读回这张 Painter（瓦片按
-                                // coverFile.path 读取，initialCoverPath 即 NavKey 携带的瓦片路径），
-                                // 消除 overlay 首帧的异步占位层闪烁。
-                                onSuccess = { result ->
-                                    if (!initialCoverPath.isNullOrBlank()) {
-                                        CoverTransitionBridge.publish(initialCoverPath, result.painter)
+                            // Keep the detail-only shadow outside the shared element. The fade is
+                            // read inside graphicsLayer, so it only invalidates the layer.
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer {
+                                        shape = settledCoverShape
+                                        shadowElevation = 8.dp.toPx() * shadowProgress.value
+                                        ambientShadowColor = shadowAmbient
+                                        spotShadowColor = shadowSpot
                                     }
-                                }
                             )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clip(settledCoverShape)
+                                    .then(
+                                        if (canUseSharedTransition) {
+                                            // The detail endpoint owns the inverse 28→12 morph. The
+                                            // row-local clip is 12→28, so it must not be reused here.
+                                            val detailCoverClip = rememberCornerMorphOverlayClip(
+                                                transition = animatedVisibilityScope.transition,
+                                                settledCornerDp = 28f,
+                                                targetCornerDp = 12f,
+                                                useLocalClip = false,
+                                            )
+                                            with(sharedTransitionScope) {
+                                                Modifier.sharedElement(
+                                                    rememberSharedContentState(key = albumCoverKey),
+                                                    animatedVisibilityScope = animatedVisibilityScope,
+                                                    boundsTransform = rememberSharedElementBoundsTransform(),
+                                                    clipInOverlayDuringTransition = detailCoverClip,
+                                                )
+                                            }
+                                        } else Modifier
+                                    )
+                            ) {
+                                AlbumArtImage(
+                                    filePath = coverPath ?: firstFile?.path ?: initialCoverPath,
+                                    albumId = (firstFile?.coverAlbumId).takeIf { it != null && it > 0 }
+                                        ?: initialCoverAlbumId,
+                                    contentDescription = stringResource(R.string.album_cover),
+                                    size = AlbumCoverDecodeSize,
+                                    modifier = Modifier.fillMaxSize(),
+                                    preResolvedUri = quickCoverUri,
+                                    // No clipShape here: the outer .clip(settledCoverShape) already shapes
+                                    // local rendering, while an inner clip would be recorded into the
+                                    // shared-element overlay and intersect the 12→28 corner morph, pinning
+                                    // the flying shape to the detail corner.
+                                    handoffPainter = handoffPainter,
+                                    // The shared memory cache already hands back the list page's decoded
+                                    // bitmap on the first frame — a crossfade on top of the shared-element
+                                    // bounds morph is just a second simultaneous animation (frame cost).
+                                    crossfade = false,
+                                    // 封面连续性桥：pop 回网格时瓦片同步读回这张 Painter（瓦片按
+                                    // coverFile.path 读取，initialCoverPath 即 NavKey 携带的瓦片路径），
+                                    // 消除 overlay 首帧的异步占位层闪烁。
+                                    onSuccess = { result ->
+                                        coverImageLoaded = true
+                                        if (!initialCoverPath.isNullOrBlank()) {
+                                            CoverTransitionBridge.publish(initialCoverPath, result.painter)
+                                        }
+                                    }
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(24.dp))
 
                         // Album name
-                        val albumTitleKey = createAlbumTitleSharedElementKey(albumName, albumArtist)
-                        val albumArtistKey = albumArtist?.let { createAlbumArtistTextSharedElementKey(albumName, albumArtist) }
                         Text(
                             text = albumDisplayName(albumNameState),
                             style = MaterialTheme.typography.headlineSmall,
@@ -293,12 +335,10 @@ fun AlbumDetailScreen(
                             textAlign = TextAlign.Center,
                             modifier = if (canUseSharedTransition) {
                                 with(sharedTransitionScope) {
-                                    Modifier.sharedBounds(
+                                    Modifier.sharedElement(
                                         rememberSharedContentState(key = albumTitleKey),
                                         animatedVisibilityScope = animatedVisibilityScope,
-                                        boundsTransform = rememberSharedElementTitleBoundsTransform(),
-                                        // Text: scale instead of re-measure so multi-line titles don't reflow mid-morph.
-                                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                                        boundsTransform = rememberSharedElementBoundsTransform(),
                                     )
                                 }
                             } else Modifier
@@ -314,13 +354,12 @@ fun AlbumDetailScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = if (canUseSharedTransition && albumArtistKey != null) {
+                            modifier = if (canUseSharedTransition) {
                                 with(sharedTransitionScope) {
-                                    Modifier.sharedBounds(
+                                    Modifier.sharedElement(
                                         rememberSharedContentState(key = albumArtistKey),
                                         animatedVisibilityScope = animatedVisibilityScope,
-                                        boundsTransform = rememberSharedElementTextBoundsTransform(),
-                                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                                        boundsTransform = rememberSharedElementBoundsTransform(),
                                     )
                                 }
                             } else Modifier

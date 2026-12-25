@@ -41,23 +41,28 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.voxly.R
+import com.voxly.core.util.SortUtil
 import com.voxly.data.local.AlbumSortOption
 import com.voxly.domain.model.AlbumGroup
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.AlbumCoverDecodeSize
 import com.voxly.presentation.components.CoverTransitionBridge
 import com.voxly.presentation.components.LazyGridCoverPreloader
-import com.voxly.presentation.components.createAlbumArtistTextSharedElementKey
 import com.voxly.presentation.components.createAlbumCoverSharedElementKey
+import com.voxly.presentation.components.createAlbumTitleSharedElementKey
+import com.voxly.presentation.components.createAlbumArtistTextSharedElementKey
+import com.voxly.presentation.components.indexbar.AlphabetIndex
+import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
+import com.voxly.presentation.components.indexbar.LazyVerticalGridAlphabetIndexBar
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
-import com.voxly.presentation.screens.filebrowser.getLeadingCharacter
 import com.voxly.presentation.theme.LocalReducedMotion
 import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
-import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
 import com.voxly.presentation.viewmodel.ScrollPosition
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -114,7 +119,15 @@ internal fun AlbumCollectionContent(
         }
     }
 
-    // 按年份排序时才给右侧年代跳转条；年代只作为跳转锚点，不插分组标题。
+    // 按名称排序时用 A–Z 索引条；按年份排序时才给右侧年代跳转条（年代只作为跳转锚点，不插分组标题）。
+    val isNameSort = sortOption == null || sortOption == AlbumSortOption.NAME_ASC
+    val alphabetIndex = remember(albums, isNameSort) {
+        if (isNameSort) {
+    AlphabetIndex.build(albums) { SortUtil.indexLabel(it.name) }
+        } else {
+            AlphabetIndex.Empty
+        }
+    }
     val decadeFirstIndex = remember(albums, sortOption) {
         val result = LinkedHashMap<Int, Int>()
         if (sortOption == AlbumSortOption.YEAR_DESC) {
@@ -132,7 +145,9 @@ internal fun AlbumCollectionContent(
             state = gridState,
             columns = GridCells.Fixed(1),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = libraryContentPadding(),
+            contentPadding = libraryContentPadding(
+                end = if (isNameSort) 12.dp + AlphabetIndexBarWidth else 12.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             itemsIndexed(
@@ -180,16 +195,19 @@ internal fun AlbumCollectionContent(
                     )
                 }
             }
+        } else if (isNameSort && albums.isNotEmpty()) {
+            LazyVerticalGridAlphabetIndexBar(
+                state = gridState,
+                index = alphabetIndex,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
         } else if (albums.isNotEmpty()) {
             LazyVerticalGridScrollbar(
                 state = gridState,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 4.dp),
-                showBubble = true,
-                bubbleFormatter = { index ->
-                    albums.getOrNull(index)?.let { getLeadingCharacter(it.name) } ?: "#"
-                }
+                showBubble = true
             )
         }
     }
@@ -214,8 +232,11 @@ private fun AlbumSpineItem(
     val coverKey = remember(album) {
         createAlbumCoverSharedElementKey(album.name, album.albumArtist)
     }
-    val artistKey = remember(album) {
-        album.albumArtist?.let { createAlbumArtistTextSharedElementKey(album.name, it) }
+    val albumTitleKey = remember(album) {
+        createAlbumTitleSharedElementKey(album.name, album.albumArtist)
+    }
+    val albumArtistKey = remember(album) {
+        createAlbumArtistTextSharedElementKey(album.name, album.albumArtist)
     }
     val canShare = sharedTransitionScope != null && animatedVisibilityScope != null
     val cornerClip = if (canShare) {
@@ -263,18 +284,11 @@ private fun AlbumSpineItem(
                     modifier = Modifier.size(coverSize),
                     contentScale = ContentScale.Crop,
                     crossfade = false,
+                    handoffPainter = CoverTransitionBridge.coverByPath[coverFile.path],
                     onSuccess = { result ->
                         CoverTransitionBridge.publishSource(coverFile.path, result.painter)
                     }
                 )
-                CoverTransitionBridge.coverByPath[coverFile.path]?.let { painter ->
-                    androidx.compose.foundation.Image(
-                        painter = painter,
-                        contentDescription = null,
-                        modifier = Modifier.size(coverSize),
-                        contentScale = ContentScale.Crop
-                    )
-                }
             } else {
                 Box(
                     modifier = Modifier.fillMaxWidth().height(SpineBarHeight),
@@ -338,27 +352,33 @@ private fun AlbumSpineItem(
                         style = MaterialTheme.typography.titleSmall,
                         color = Color.White,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (canShare) {
+                            with(sharedTransitionScope) {
+                                Modifier.sharedElement(
+                                    rememberSharedContentState(key = albumTitleKey),
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    boundsTransform = rememberSharedElementBoundsTransform(),
+                                )
+                            }
+                        } else Modifier
                     )
-                    album.albumArtist?.let { artist ->
-                        Text(
-                            text = artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.8f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = if (canShare && artistKey != null) {
-                                with(sharedTransitionScope) {
-                                    Modifier.sharedBounds(
-                                        rememberSharedContentState(key = artistKey),
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                        boundsTransform = rememberSharedElementTextBoundsTransform(),
-                                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
-                                    )
-                                }
-                            } else Modifier
-                        )
-                    }
+                    Text(
+                        text = album.albumArtist ?: stringResource(R.string.unknown_album_artist),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (canShare) {
+                            with(sharedTransitionScope) {
+                                Modifier.sharedElement(
+                                    rememberSharedContentState(key = albumArtistKey),
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    boundsTransform = rememberSharedElementBoundsTransform(),
+                                )
+                            }
+                        } else Modifier
+                    )
                 }
             }
         }

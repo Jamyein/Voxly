@@ -11,6 +11,7 @@ import com.voxly.domain.repository.LibraryRepository
 import com.voxly.domain.repository.RefreshStrategy
 import com.voxly.data.local.cover.CoverUriProvider
 import com.voxly.data.local.metadata.TagLibMetadataProcessor
+import com.voxly.domain.model.AlbumGroup
 import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.presentation.navigation.AlbumDetail
@@ -24,7 +25,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +70,12 @@ class AlbumDetailViewModel @AssistedInject constructor(
     private var refreshJob: Job? = null
     private val tagLibReadCache = mutableMapOf<String, AudioMetadata>()
 
+    /** File paths currently shown, used to re-find the album if its identity is edited. */
+    private var trackedPaths: Set<String> = emptySet()
+
+    /** Cover inputs (folder cover path + MediaStore album id) last resolved. */
+    private var appliedCoverInputs: Pair<String?, Long?>? = null
+
     init {
         // Pre-populate from navKey so UI shows correct name/artist from first frame
         _uiState.update {
@@ -78,85 +84,114 @@ class AlbumDetailViewModel @AssistedInject constructor(
                 albumArtist = navKey.albumArtist.takeIf { a -> a.isNotEmpty() }
             )
         }
-        loadAlbum(navKey.albumName, navKey.albumArtist.takeIf { it.isNotEmpty() })
+        observeAlbum()
     }
 
     /**
-     * Load album data from AudioFileScanner by album name and artist.
-     * Year and sample rate are loaded from album_summary_view for fast aggregation.
-     * Bitrate is calculated from file metadata.
-     * For files with missing discNumber, uses TagLib to read from file tags.
-     * Also pre-resolves cover URI for seamless image loading during navigation.
+     * Follows the aggregator so tag edits and rescans show up while this page is
+     * open. Matches the navigation identity first; if that identity was edited
+     * away, falls back to the group holding the files this page already shows.
      */
-    fun loadAlbum(albumName: String, albumArtist: String?) {
-        Timber.tag("Voxly").i("AlbumDetailViewModel loadAlbum: albumId=$albumName")
-        val current = _uiState.value
-        if (current.albumName == albumName && current.albumArtist == albumArtist && current.files.isNotEmpty()) {
+    private fun observeAlbum() {
+        viewModelScope.launch {
+            audioFileScanner.albums.collect { albums ->
+                try {
+                    applyAlbumSnapshot(albums)
+                } catch (e: Exception) {
+                    Timber.e(e, "Error applying album snapshot")
+                }
+            }
+        }
+    }
+
+    /**
+     * Applies the current aggregator snapshot to the page.
+     *
+     * Year and rates are derived from the live files; missing disc numbers are
+     * read from tags (cached). Cover URI and palette are only recomputed when
+     * the cover inputs change, so ordinary edits don't flicker the artwork.
+     */
+    private suspend fun applyAlbumSnapshot(albums: List<AlbumGroup>) {
+        val navAlbumArtist = navKey.albumArtist.takeIf { it.isNotEmpty() }
+        val albumGroup = findAlbumForDetail(
+            albums = albums,
+            albumName = navKey.albumName,
+            albumArtist = navAlbumArtist,
+            trackedPaths = trackedPaths
+        )
+
+        if (albumGroup == null) {
+            // The album lost its last matching file, e.g. its identity was edited.
+            if (trackedPaths.isNotEmpty()) {
+                trackedPaths = emptySet()
+                appliedCoverInputs = null
+                _dominantColor.value = null
+                _uiState.update {
+                    it.copy(
+                        albumName = navKey.albumName,
+                        albumArtist = navAlbumArtist,
+                        coverPath = null,
+                        coverUri = null,
+                        files = emptyList(),
+                        albumYear = null,
+                        albumSampleRate = 0,
+                        albumBitrate = 0
+                    )
+                }
+            }
             return
         }
 
-        // Reset cover-related state immediately to prevent showing previous album's cover
-        // during transition when ViewModel might be reused across different albums
-        _uiState.update { it.copy(coverUri = null, coverPath = null, files = emptyList()) }
+        trackedPaths = albumGroup.files.mapTo(mutableSetOf()) { it.path }
 
-        viewModelScope.launch {
-            try {
-                val albums = audioFileScanner.albums.first()
-                val albumGroup = albums.find { album ->
-                    album.name == albumName && (albumArtist == null || album.albumArtist == albumArtist)
-                }
-
-                if (albumGroup != null) {
-                    val firstFile = albumGroup.files.firstOrNull()
-                    val resolvedUri = coverUriProvider.getCoverUri(
-                            albumId = firstFile?.coverAlbumId,
-                            filePath = albumGroup.coverPath ?: firstFile?.path
-                        )
-
-                    val filesWithDiscNumber = withContext(Dispatchers.Default) {
-                        albumGroup.files.map { file ->
-                            if (file.metadata.discNumber == null) {
-                                val cached = tagLibReadCache.getOrPut(file.path) {
-                                    metadataProcessor.readMetadata(file.path) ?: file.metadata
-                                }
-                                if (cached.discNumber != null) {
-                                    file.copy(metadata = file.metadata.copy(discNumber = cached.discNumber))
-                                } else {
-                                    file
-                                }
-                            } else {
-                                file
-                            }
-                        }
+        val filesWithDiscNumber = withContext(Dispatchers.Default) {
+            albumGroup.files.map { file ->
+                if (file.metadata.discNumber == null) {
+                    val cached = tagLibReadCache.getOrPut(file.path) {
+                        metadataProcessor.readMetadata(file.path) ?: file.metadata
                     }
-
-                    val albumYear = albumGroup.files.mapNotNull {
-                        it.metadata.year?.trim()?.takeIf { it.isNotBlank() }
-                    }.maxOrNull()
-                    val maxSampleRate = albumGroup.files.maxOfOrNull { it.sampleRate } ?: 0
-                    val maxBitrate = albumGroup.files.maxOfOrNull { it.bitrate } ?: 0
-
-                    _uiState.update {
-                        it.copy(
-                            albumName = albumGroup.name,
-                            albumArtist = albumGroup.albumArtist,
-                            coverPath = albumGroup.coverPath,
-                            coverUri = resolvedUri,
-                            files = filesWithDiscNumber,
-                            albumYear = albumYear,
-                            albumSampleRate = maxSampleRate,
-                            albumBitrate = maxBitrate
-                        )
-                    }
-
-                    withContext(Dispatchers.Default) {
-                        extractDominantColor(albumGroup)
+                    if (cached.discNumber != null) {
+                        file.copy(metadata = file.metadata.copy(discNumber = cached.discNumber))
+                    } else {
+                        file
                     }
                 } else {
-                    _uiState.update { it.copy(albumName = albumName, albumArtist = albumArtist) }
+                    file
                 }
-            } catch (e: Exception) {
-                Timber.e(e, "Error loading album: $albumName")
+            }
+        }
+
+        val firstFile = albumGroup.files.firstOrNull()
+        val coverInputs = albumGroup.coverPath to firstFile?.coverAlbumId
+        val coverChanged = coverInputs != appliedCoverInputs
+        val resolvedUri = if (coverChanged) {
+            coverUriProvider.getCoverUri(
+                albumId = firstFile?.coverAlbumId,
+                filePath = albumGroup.coverPath ?: firstFile?.path
+            )
+        } else {
+            _uiState.value.coverUri
+        }
+        appliedCoverInputs = coverInputs
+
+        _uiState.update {
+            it.copy(
+                albumName = albumGroup.name,
+                albumArtist = albumGroup.albumArtist,
+                coverPath = albumGroup.coverPath,
+                coverUri = resolvedUri,
+                files = filesWithDiscNumber,
+                albumYear = albumGroup.files.mapNotNull { file ->
+                    file.metadata.year?.trim()?.takeIf { year -> year.isNotBlank() }
+                }.maxOrNull(),
+                albumSampleRate = albumGroup.files.maxOfOrNull { it.sampleRate } ?: 0,
+                albumBitrate = albumGroup.files.maxOfOrNull { it.bitrate } ?: 0
+            )
+        }
+
+        if (coverChanged) {
+            withContext(Dispatchers.Default) {
+                extractDominantColor(albumGroup)
             }
         }
     }
@@ -165,8 +200,8 @@ class AlbumDetailViewModel @AssistedInject constructor(
      * Refresh album data. Routes the scan request through [LibraryRepository]
      * (single fan-in) so concurrent refreshes from other screens collapse into
      * one scan via the repository's conflated SharedFlow + the collector's
-     * `collectLatest`. The local `loadAlbum` re-read picks up the new
-     * aggregator output as soon as the incremental rebuild finishes.
+     * `collectLatest`. The aggregator emits when the rebuild finishes and
+     * [observeAlbum] applies it.
      */
     fun refresh(forceRefresh: Boolean = false) {
         refreshJob?.cancel()
@@ -177,11 +212,10 @@ class AlbumDetailViewModel @AssistedInject constructor(
             libraryRepository.refresh(
                 if (forceRefresh) RefreshStrategy.FORCE else RefreshStrategy.INCREMENTAL
             )
-            loadAlbum(navKey.albumName, navKey.albumArtist.takeIf { it.isNotEmpty() })
         }
     }
 
-    private suspend fun extractDominantColor(albumGroup: com.voxly.domain.model.AlbumGroup) {
+    private suspend fun extractDominantColor(albumGroup: AlbumGroup) {
         val firstFile = albumGroup.files.firstOrNull() ?: return
         val mediaStoreUri = firstFile.getAlbumArtUri()
         val filePath = albumGroup.coverPath ?: firstFile.path
@@ -214,3 +248,19 @@ class AlbumDetailViewModel @AssistedInject constructor(
         fun create(navKey: AlbumDetail): AlbumDetailViewModel
     }
 }
+
+/**
+ * Album this detail page should show: the navigation identity when it still
+ * exists, otherwise the group holding most of the files already shown — the
+ * album was renamed or re-tagged while the page was open.
+ */
+internal fun findAlbumForDetail(
+    albums: List<AlbumGroup>,
+    albumName: String,
+    albumArtist: String?,
+    trackedPaths: Set<String>
+): AlbumGroup? = albums.find { album ->
+    album.name == albumName && album.albumArtist == albumArtist
+} ?: albums.map { group ->
+    group to group.files.count { it.path in trackedPaths }
+}.maxByOrNull { it.second }?.takeIf { it.second > 0 }?.first

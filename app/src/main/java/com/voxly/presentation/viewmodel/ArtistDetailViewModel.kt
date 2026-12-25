@@ -9,6 +9,7 @@ import com.voxly.domain.repository.RefreshStrategy
 import com.voxly.data.local.cache.MusicCacheDatabaseProvider
 import com.voxly.domain.model.ArtistGroup
 import com.voxly.domain.model.AudioFile
+import com.voxly.domain.model.CacheChangeKeys
 import com.voxly.presentation.navigation.ArtistDetail
 import com.voxly.presentation.ui.extractEmbeddedCoverBytes
 import com.voxly.presentation.ui.loadAlbumArtThumbnail
@@ -23,7 +24,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -85,45 +85,58 @@ class ArtistDetailViewModel @AssistedInject constructor(
     private val _autoScrollTarget = MutableStateFlow<Int?>(null)
     val autoScrollTarget: StateFlow<Int?> = _autoScrollTarget.asStateFlow()
 
+    /** Album membership (album key + file path) last used to precompute covers. */
+    private var appliedCoverInputs: List<Pair<String, String>> = emptyList()
+
     init {
         // Pre-populate from navKey so UI shows correct artist name from first frame
         _artistName.update { navKey.artistName }
-        loadArtist(navKey.artistName)
+        observeArtist()
     }
 
     /**
-     * Load artist data by artist name.
-     * Gets data directly from AudioFileScanner.artists (single source of truth).
+     * Follows the aggregator so tag edits and rescans update this page live.
+     * Stats, album years and carousel covers are re-derived from the same files
+     * the album list uses.
      */
-    fun loadArtist(artistName: String) {
-        Timber.tag("Voxly").i("ArtistDetailViewModel loadArtist: artistId=$artistName")
-        if (_artistName.value == artistName && _files.value.isNotEmpty()) {
+    private fun observeArtist() {
+        viewModelScope.launch {
+            audioFileScanner.artists.collect { artists -> applyArtistSnapshot(artists) }
+        }
+    }
+
+    private fun applyArtistSnapshot(artists: List<ArtistGroup>) {
+        val artist = artists.find { it.name.equals(navKey.artistName, ignoreCase = true) }
+        if (artist == null) {
+            // The artist was renamed or lost its last file: clear derived state instead of
+            // showing the previous artist's tracks and cover under a stale identity.
+            if (_files.value.isNotEmpty() || _coverPath.value != null) {
+                _files.update { emptyList() }
+                _coverPath.update { null }
+                _coverAlbumId.update { null }
+                _albumCovers.update { emptyMap() }
+                appliedCoverInputs = emptyList()
+                calculateStats(emptyList())
+                loadAlbumYears(emptyList())
+            }
             return
         }
 
-        viewModelScope.launch {
-            try {
+        _artistName.update { artist.name }
+        _files.update { artist.files }
+        _coverPath.update { artist.coverPath }
+        _coverAlbumId.update {
+            artist.files.firstOrNull { file -> file.coverAlbumId != null }?.coverAlbumId
+        }
+        calculateStats(artist.files)
+        loadAlbumYears(artist.files)
 
-                val scannerArtist = audioFileScanner.artists.first()
-                    .find { it.name.equals(artistName, ignoreCase = true) }
-
-                if (scannerArtist != null) {
-                    _artistName.update { scannerArtist.name }
-                    _files.update { scannerArtist.files }
-                    _coverPath.update { scannerArtist.coverPath }
-                    _coverAlbumId.update { scannerArtist.files.firstOrNull {
-                        it.coverAlbumId != null
-                    }?.coverAlbumId }
-                    calculateStats(scannerArtist.files)
-                    loadAlbumYears(scannerArtist.files)
-                } else {
-                    _artistName.update { artistName }
-                    _files.update { emptyList() }
-                }
-            } catch (e: Exception) {
-                Timber.e(e, "Error loading artist: $artistName")
-                _artistName.update { artistName }
-            }
+        // Probing embedded covers is expensive, so only redo it when the album
+        // membership actually changed (album identity or file paths).
+        val coverInputs = artist.files.map { CacheChangeKeys.extractAlbumKey(it) to it.path }
+        if (coverInputs != appliedCoverInputs) {
+            appliedCoverInputs = coverInputs
+            precomputeAlbumCovers(artist.files)
         }
     }
 
@@ -144,8 +157,10 @@ class ArtistDetailViewModel @AssistedInject constructor(
     }
 
     private fun calculateStats(files: List<AudioFile>) {
-        // Calculate album count (distinct albums)
-        val albums = files.mapNotNull { it.metadata.album }.distinct()
+        // Calculate album count (distinct albums, same identity the list uses)
+        val albums = files.map { CacheChangeKeys.extractAlbumKey(it) }
+            .filter { it != CacheChangeKeys.UNKNOWN_ALBUM_KEY }
+            .distinct()
         _albumCount.update { albums.size }
 
         // Calculate total duration
@@ -172,7 +187,9 @@ class ArtistDetailViewModel @AssistedInject constructor(
                         .albumSummaryDao()
                         .getAlbumSummariesByNames(albumNames)
 
-                _albumYears.update { summaries.associate { it.albumTitle to it.year } }
+                _albumYears.update { summaries.associate {
+                    CacheChangeKeys.albumKey(it.albumTitle, it.albumArtist) to it.year
+                } }
             } catch (e: Exception) {
                 Timber.e(e, "Error loading album years from view")
                 _albumYears.update { emptyMap() }
@@ -187,9 +204,9 @@ class ArtistDetailViewModel @AssistedInject constructor(
     private fun precomputeAlbumCovers(files: List<AudioFile>) {
         viewModelScope.launch {
             val covers = withContext(Dispatchers.IO) {
-                val albumGroups = files.groupBy { it.metadata.album ?: "" }
-                albumGroups.mapNotNull { (albumName, albumFiles) ->
-                    if (albumName.isEmpty()) return@mapNotNull null
+                val albumGroups = files.groupBy { CacheChangeKeys.extractAlbumKey(it) }
+                albumGroups.mapNotNull { (albumKey, albumFiles) ->
+                    if (albumKey == CacheChangeKeys.UNKNOWN_ALBUM_KEY) return@mapNotNull null
 
                     val fileWithArt = albumFiles.firstOrNull { file ->
                         try {
@@ -199,7 +216,7 @@ class ArtistDetailViewModel @AssistedInject constructor(
                         }
                     }
 
-                    albumName to fileWithArt?.path
+                    albumKey to fileWithArt?.path
                 }.toMap()
             }
             _albumCovers.update { covers }
@@ -213,8 +230,8 @@ class ArtistDetailViewModel @AssistedInject constructor(
      * 并发保护：使用Mutex确保同时只有一个预加载任务执行。
      */
     fun preloadAdjacentAlbumCovers(currentPage: Int) {
-        val albumList = _albumCovers.value.keys.toList()
-        if (albumList.isEmpty()) return
+        val albumKeys = _albumCovers.value.keys.toList()
+        if (albumKeys.isEmpty()) return
 
         preloadJob?.cancel()
         preloadJob = viewModelScope.launch {
@@ -222,11 +239,10 @@ class ArtistDetailViewModel @AssistedInject constructor(
             try {
                 withContext(Dispatchers.IO) {
                     val indices = listOf(currentPage - 1, currentPage, currentPage + 1)
-                        .filter { it in albumList.indices }
+                        .filter { it in albumKeys.indices }
 
                     indices.forEach { index ->
-                        val albumName = albumList[index]
-                        val path = _albumCovers.value[albumName]
+                        val path = _albumCovers.value[albumKeys[index]]
                         if (path != null) {
                             loadAlbumArtThumbnail(context, path)
                         }
@@ -285,7 +301,6 @@ class ArtistDetailViewModel @AssistedInject constructor(
             libraryRepository.refresh(
                 if (forceRefresh) RefreshStrategy.FORCE else RefreshStrategy.INCREMENTAL
             )
-            loadArtist(navKey.artistName)
         }
     }
 

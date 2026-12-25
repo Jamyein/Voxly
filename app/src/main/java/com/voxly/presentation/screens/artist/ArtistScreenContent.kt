@@ -44,6 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.R
+import com.voxly.core.util.SortUtil
 import com.voxly.domain.model.ArtistGroup
 import com.voxly.domain.model.ArtistListItemState
 import com.voxly.domain.model.AudioFile
@@ -56,10 +57,11 @@ import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.components.chainNestedScrollConnections
+import com.voxly.presentation.components.indexbar.AlphabetIndex
+import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
+import com.voxly.presentation.components.indexbar.LazyVerticalGridAlphabetIndexBar
 import com.voxly.presentation.components.libraryContentPadding
-import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
 import com.voxly.presentation.icons.AppIcon
-import com.voxly.presentation.screens.filebrowser.getLeadingCharacter
 import com.voxly.presentation.viewmodel.ArtistViewModel
 import kotlinx.coroutines.launch
 
@@ -215,10 +217,9 @@ internal fun ArtistTabContent(
         artists.associateBy { it.name }
     }
 
-    val bubbleFormatter: ((Int) -> String) = remember(artistListItems) {
-        { index: Int ->
-            artistListItems.getOrNull(index)?.let { getLeadingCharacter(it.name) } ?: "#"
-        }
+    // Artists are always sorted by name (ascending), so the A–Z index bar is always shown.
+    val alphabetIndex = remember(artistListItems) {
+        AlphabetIndex.build(artistListItems) { SortUtil.indexLabel(it.name) }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -233,9 +234,11 @@ internal fun ArtistTabContent(
         } else {
             LazyVerticalGrid(
                 state = lazyGridState,
-                columns = GridCells.Adaptive(minSize = 160.dp),
+                // 144dp minimum keeps two columns on 360dp-wide phones once the index
+                // bar's trailing strip (32dp) is reserved.
+                columns = GridCells.Adaptive(144.dp),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = libraryContentPadding(),
+                contentPadding = libraryContentPadding(end = 12.dp + AlphabetIndexBarWidth),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -266,13 +269,10 @@ internal fun ArtistTabContent(
         }
 
         if (artistListItems.isNotEmpty()) {
-            LazyVerticalGridScrollbar(
+            LazyVerticalGridAlphabetIndexBar(
                 state = lazyGridState,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp),
-                showBubble = true,
-                bubbleFormatter = bubbleFormatter
+                index = alphabetIndex,
+                modifier = Modifier.align(Alignment.CenterEnd)
             )
         }
     }

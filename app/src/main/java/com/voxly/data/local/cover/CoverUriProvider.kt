@@ -44,6 +44,15 @@ class CoverUriProvider @Inject constructor(
         if (albumId != null && albumId > 0) {
             val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
             if (uriExistsCached(uri)) {
+                if (!filePath.isNullOrBlank()) {
+                    synchronized(albumArtUriByPath) {
+                        albumArtUriByPath[filePath] = uri
+                        while (albumArtUriByPath.size > MAX_ALBUM_ART_BY_PATH_CACHE) {
+                            val eldest = albumArtUriByPath.keys.firstOrNull() ?: break
+                            albumArtUriByPath.remove(eldest)
+                        }
+                    }
+                }
                 return@withContext uri
             }
         }
@@ -73,9 +82,24 @@ class CoverUriProvider @Inject constructor(
             if (exists == true) return uri
         }
 
+        // A row that resolved MediaStore album art (real album tag, no folder/embedded cover)
+        // recorded its URI by path. Without this, navigation with albumId = null could not hand
+        // that URI (and thus the palette identity) to the editor, so its dynamic color would
+        // only be resolved after the metadata load finished.
+        if (!filePath.isNullOrBlank()) {
+            val mediaStoreUri = synchronized(albumArtUriByPath) { albumArtUriByPath[filePath] }
+            if (mediaStoreUri != null) {
+                val exists = synchronized(uriExistsCache) { uriExistsCache[mediaStoreUri] }
+                if (exists == true) return mediaStoreUri
+            }
+        }
+
         if (!filePath.isNullOrBlank()) {
             val cached = synchronized(embeddedCoverCache) { embeddedCoverCache[filePath] }
-            if (cached != null && File(cached.path ?: "").exists()) return cached
+            // `cached.uri` is a FileProvider content URI (content://<authority>/cache/covers/…),
+            // so its `path` is NOT a filesystem path and `File(uri.path)` never exists. Check
+            // the real backing file written in [extractEmbeddedCoverArt] instead.
+            if (cached != null && cached.file.exists()) return cached.uri
         }
 
         return null
@@ -141,9 +165,9 @@ class CoverUriProvider @Inject constructor(
     private fun extractEmbeddedCoverArt(filePath: String): Uri? {
         // Check cache first
         synchronized(embeddedCoverCache) {
-            embeddedCoverCache[filePath]?.let { cachedUri ->
-                if (File(cachedUri.path ?: "").exists()) {
-                    return cachedUri
+            embeddedCoverCache[filePath]?.let { cached ->
+                if (cached.file.exists()) {
+                    return cached.uri
                 }
                 // Cache hit but file deleted, remove from cache
                 embeddedCoverCache.remove(filePath)
@@ -179,7 +203,7 @@ class CoverUriProvider @Inject constructor(
                         cacheFile
                     )
                     synchronized(embeddedCoverCache) {
-                        embeddedCoverCache[filePath] = uri
+                        embeddedCoverCache[filePath] = CachedEmbeddedCover(uri = uri, file = cacheFile)
                         trimEmbeddedCoverCache()
                     }
                     uri
@@ -196,16 +220,24 @@ class CoverUriProvider @Inject constructor(
     }
     
     companion object {
+        /** FileProvider URI plus the real cache file it serves; existence checks use [file]. */
+        private data class CachedEmbeddedCover(val uri: Uri, val file: File)
+
         // Sized for 10k+ track libraries: these caches hold only booleans / Uri
         // references (no decoded bytes), so large capacities are cheap and stop
         // repeated MediaMetadataRetriever extraction while scrolling a big grid.
         private const val MAX_URI_EXISTS_CACHE = 5000
         private const val MAX_FOLDER_COVER_CACHE = 5000
         private const val MAX_EMBEDDED_COVER_CACHE = 3000
+        private const val MAX_ALBUM_ART_BY_PATH_CACHE = 5000
 
         private val uriExistsCache = LinkedHashMap<Uri, Boolean>(MAX_URI_EXISTS_CACHE, 0.75f, true)
         private val folderCoverCache = LinkedHashMap<String, Uri?>(MAX_FOLDER_COVER_CACHE, 0.75f, true)
-        private val embeddedCoverCache = LinkedHashMap<String, Uri>(MAX_EMBEDDED_COVER_CACHE, 0.75f, true)
+        private val embeddedCoverCache =
+            LinkedHashMap<String, CachedEmbeddedCover>(MAX_EMBEDDED_COVER_CACHE, 0.75f, true)
+        // filePath → MediaStore album-art URI remembered when a row resolved it via getCoverUri.
+        private val albumArtUriByPath =
+            LinkedHashMap<String, Uri>(MAX_ALBUM_ART_BY_PATH_CACHE, 0.75f, true)
 
         /**
          * Global cache invalidation version counter.
@@ -224,14 +256,20 @@ class CoverUriProvider @Inject constructor(
             synchronized(embeddedCoverCache) {
                 embeddedCoverCache.clear()
             }
+            synchronized(albumArtUriByPath) {
+                albumArtUriByPath.clear()
+            }
             _cacheInvalidationVersion.value++
         }
 
         fun invalidateAlbumId(albumId: Long) {
             if (albumId <= 0) return
+            val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
             synchronized(uriExistsCache) {
-                val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
                 uriExistsCache.remove(uri)
+            }
+            synchronized(albumArtUriByPath) {
+                albumArtUriByPath.values.removeAll { it == uri }
             }
             _cacheInvalidationVersion.value++
         }

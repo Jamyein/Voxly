@@ -3,7 +3,6 @@ package com.voxly.presentation.screens.album
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.voxly.R
-import com.voxly.core.util.SortUtil
 import com.voxly.data.local.AlbumSortOption
 import com.voxly.domain.model.AlbumGroup
 
@@ -81,7 +80,7 @@ fun applyAlbumSort(
 ): List<AlbumGroup> {
     return when (sortOption) {
         AlbumSortOption.NAME_ASC -> albums.sortedWith(
-            compareBy { SortUtil.toSortablePinyin(it.name) }
+            compareBy { it.sortKey }
         )
         AlbumSortOption.TRACK_COUNT_DESC -> albums.sortedByDescending { it.files.size }
         AlbumSortOption.YEAR_DESC -> albums.sortedByDescending { album ->

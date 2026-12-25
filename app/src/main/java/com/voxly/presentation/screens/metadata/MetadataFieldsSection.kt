@@ -1,8 +1,6 @@
 package com.voxly.presentation.screens.metadata
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -14,6 +12,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.voxly.R
+import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioMetadata
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.viewmodel.MetadataField
@@ -21,18 +20,10 @@ import com.voxly.presentation.viewmodel.MetadataField
 /** 歌词输入框正在滚动时为 true，供外层悬浮工具栏忽略本次 nested scroll 事件。 */
 val LocalLyricsScrolling = compositionLocalOf { mutableStateOf(false) }
 
-/**
- * Generates a field label with modified indicator if the field is in the modified set.
- */
-@Composable
-private fun fieldLabel(field: MetadataField, baseLabelResId: Int, modifiedFields: Set<MetadataField>): String {
-    val baseLabel = stringResource(baseLabelResId)
-    return if (field in modifiedFields) {
-        baseLabel + stringResource(R.string.field_modified)
-    } else {
-        baseLabel
-    }
-}
+private val FieldSpacing = 12.dp
+
+/** Minimum width that keeps a filled tonal field comfortably readable (M3 text field spec). */
+private val MinFieldWidth = 280.dp
 
 /**
  * Metadata fields section containing all editable metadata fields.
@@ -53,7 +44,7 @@ fun MetadataFieldsSection(
     onLyricsChange: (String) -> Unit,
     onTrackNumberChange: (String, String) -> Unit,
     onDiscNumberChange: (String, String) -> Unit,
-    audioFile: com.voxly.domain.model.AudioFile,
+    audioFile: AudioFile,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
@@ -110,6 +101,64 @@ fun MetadataFieldsSection(
     }
 }
 
+/**
+ * Owns the local editing buffer for one metadata value while delegating persistence to the
+ * existing debounced callback. External replacements (online metadata, history restore) still
+ * reset the buffer because it is keyed by the incoming value.
+ */
+@Composable
+private fun MetadataValueField(
+    value: String?,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    isModified: Boolean = false,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    placeholder: String? = null,
+) {
+    var text by remember(value) { mutableStateOf(value.orEmpty()) }
+    MetadataTextField(
+        value = text,
+        onValueChange = {
+            text = it
+            onValueChange(it)
+        },
+        label = label,
+        modifier = modifier,
+        isModified = isModified,
+        singleLine = singleLine,
+        minLines = minLines,
+        keyboardType = keyboardType,
+        placeholder = placeholder,
+    )
+}
+
+/**
+ * Places two related fields side by side only when both can keep their minimum readable width;
+ * otherwise they stack, so narrow panes never crush labels or the focus clear action.
+ */
+@Composable
+private fun AdaptiveFieldPair(
+    first: @Composable (Modifier) -> Unit,
+    second: @Composable (Modifier) -> Unit,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        if (maxWidth >= MinFieldWidth * 2 + FieldSpacing) {
+            Row(horizontalArrangement = Arrangement.spacedBy(FieldSpacing)) {
+                first(Modifier.weight(1f))
+                second(Modifier.weight(1f))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing)) {
+                first(Modifier.fillMaxWidth())
+                second(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
 @Composable
 private fun BasicMetadataFields(
     metadata: AudioMetadata,
@@ -119,64 +168,36 @@ private fun BasicMetadataFields(
     onAlbumChange: (String) -> Unit,
     onAlbumArtistChange: (String) -> Unit
 ) {
-    var titleText       by remember(metadata.title)       { mutableStateOf(metadata.title ?: "") }
-    var artistText      by remember(metadata.artist)      { mutableStateOf(metadata.artist ?: "") }
-    var albumText       by remember(metadata.album)       { mutableStateOf(metadata.album ?: "") }
-    var albumArtistText by remember(metadata.albumArtist) { mutableStateOf(metadata.albumArtist ?: "") }
-
-    OutlinedTextField(
-        value = titleText,
-        onValueChange = {
-            titleText = it
-            onTitleChange(it)
-        },
-        label = { Text(fieldLabel(MetadataField.TITLE, R.string.metadata_title, modifiedFields)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = MaterialTheme.shapes.extraLarge
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    OutlinedTextField(
-        value = artistText,
-        onValueChange = {
-            artistText = it
-            onArtistChange(it)
-        },
-        label = { Text(fieldLabel(MetadataField.ARTIST, R.string.metadata_artist, modifiedFields)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = MaterialTheme.shapes.extraLarge
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    OutlinedTextField(
-        value = albumText,
-        onValueChange = {
-            albumText = it
-            onAlbumChange(it)
-        },
-        label = { Text(fieldLabel(MetadataField.ALBUM, R.string.metadata_album, modifiedFields)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = MaterialTheme.shapes.extraLarge
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    OutlinedTextField(
-        value = albumArtistText,
-        onValueChange = {
-            albumArtistText = it
-            onAlbumArtistChange(it)
-        },
-        label = { Text(fieldLabel(MetadataField.ALBUM_ARTIST, R.string.metadata_album_artist, modifiedFields)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = MaterialTheme.shapes.extraLarge
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing)) {
+        MetadataValueField(
+            value = metadata.title,
+            onValueChange = onTitleChange,
+            label = stringResource(R.string.metadata_title),
+            isModified = MetadataField.TITLE in modifiedFields,
+            modifier = Modifier.fillMaxWidth()
+        )
+        MetadataValueField(
+            value = metadata.artist,
+            onValueChange = onArtistChange,
+            label = stringResource(R.string.metadata_artist),
+            isModified = MetadataField.ARTIST in modifiedFields,
+            modifier = Modifier.fillMaxWidth()
+        )
+        MetadataValueField(
+            value = metadata.album,
+            onValueChange = onAlbumChange,
+            label = stringResource(R.string.metadata_album),
+            isModified = MetadataField.ALBUM in modifiedFields,
+            modifier = Modifier.fillMaxWidth()
+        )
+        MetadataValueField(
+            value = metadata.albumArtist,
+            onValueChange = onAlbumArtistChange,
+            label = stringResource(R.string.metadata_album_artist),
+            isModified = MetadataField.ALBUM_ARTIST in modifiedFields,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 @Composable
@@ -185,38 +206,28 @@ private fun TrackInfoFields(
     onTrackNumberChange: (String, String) -> Unit,
     onDiscNumberChange: (String, String) -> Unit
 ) {
-    var trackNumberText by remember(metadata.trackNumber) { mutableStateOf(metadata.trackNumber?.toString() ?: "") }
-    var discNumberText  by remember(metadata.discNumber)  { mutableStateOf(metadata.discNumber?.toString() ?: "") }
-
-    Row(modifier = Modifier.fillMaxWidth()) {
-        OutlinedTextField(
-            value = trackNumberText,
-            onValueChange = {
-                trackNumberText = it
-                onTrackNumberChange(it, metadata.totalTracks?.toString() ?: "")
-            },
-            label = { Text(stringResource(R.string.label_track)) },
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = MaterialTheme.shapes.extraLarge
-        )
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        OutlinedTextField(
-            value = discNumberText,
-            onValueChange = {
-                discNumberText = it
-                onDiscNumberChange(it, metadata.totalDiscs?.toString() ?: "")
-            },
-            label = { Text(stringResource(R.string.label_disc)) },
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = MaterialTheme.shapes.extraLarge
-        )
-    }
+    val totalTracks = metadata.totalTracks?.toString().orEmpty()
+    val totalDiscs = metadata.totalDiscs?.toString().orEmpty()
+    AdaptiveFieldPair(
+        first = { modifier ->
+            MetadataValueField(
+                value = metadata.trackNumber?.toString(),
+                onValueChange = { onTrackNumberChange(it, totalTracks) },
+                label = stringResource(R.string.label_track),
+                modifier = modifier,
+                keyboardType = KeyboardType.Number,
+            )
+        },
+        second = { modifier ->
+            MetadataValueField(
+                value = metadata.discNumber?.toString(),
+                onValueChange = { onDiscNumberChange(it, totalDiscs) },
+                label = stringResource(R.string.label_disc),
+                modifier = modifier,
+                keyboardType = KeyboardType.Number,
+            )
+        }
+    )
 }
 
 @Composable
@@ -229,82 +240,52 @@ private fun AdvancedMetadataFields(
     onLyricistChange: (String) -> Unit,
     onCommentChange: (String) -> Unit
 ) {
-    var yearText        by remember(metadata.year)        { mutableStateOf(metadata.year ?: "") }
-    var genreText       by remember(metadata.genre)       { mutableStateOf(metadata.genre ?: "") }
-    var composerText    by remember(metadata.composer)    { mutableStateOf(metadata.composer ?: "") }
-    var lyricistText    by remember(metadata.lyricist)    { mutableStateOf(metadata.lyricist ?: "") }
-    var commentText     by remember(metadata.comment)     { mutableStateOf(metadata.comment ?: "") }
-
-    Row(modifier = Modifier.fillMaxWidth()) {
-        OutlinedTextField(
-            value = yearText,
-            onValueChange = {
-                yearText = it
-                onYearChange(it)
+    Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing)) {
+        AdaptiveFieldPair(
+            first = { modifier ->
+                MetadataValueField(
+                    value = metadata.year,
+                    onValueChange = onYearChange,
+                    label = stringResource(R.string.metadata_year),
+                    isModified = MetadataField.YEAR in modifiedFields,
+                    modifier = modifier,
+                    keyboardType = KeyboardType.Number,
+                )
             },
-            label = { Text(fieldLabel(MetadataField.YEAR, R.string.metadata_year, modifiedFields)) },
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = MaterialTheme.shapes.extraLarge
+            second = { modifier ->
+                MetadataValueField(
+                    value = metadata.genre,
+                    onValueChange = onGenreChange,
+                    label = stringResource(R.string.metadata_genre),
+                    isModified = MetadataField.GENRE in modifiedFields,
+                    modifier = modifier,
+                )
+            }
         )
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        OutlinedTextField(
-            value = genreText,
-            onValueChange = {
-                genreText = it
-                onGenreChange(it)
-            },
-            label = { Text(fieldLabel(MetadataField.GENRE, R.string.metadata_genre, modifiedFields)) },
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            shape = MaterialTheme.shapes.extraLarge
+        MetadataValueField(
+            value = metadata.composer,
+            onValueChange = onComposerChange,
+            label = stringResource(R.string.metadata_composer),
+            isModified = MetadataField.COMPOSER in modifiedFields,
+            modifier = Modifier.fillMaxWidth()
+        )
+        MetadataValueField(
+            value = metadata.lyricist,
+            onValueChange = onLyricistChange,
+            label = stringResource(R.string.metadata_lyricist),
+            isModified = MetadataField.LYRICIST in modifiedFields,
+            modifier = Modifier.fillMaxWidth()
+        )
+        MetadataValueField(
+            value = metadata.comment,
+            onValueChange = onCommentChange,
+            label = stringResource(R.string.metadata_comment),
+            isModified = MetadataField.COMMENT in modifiedFields,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = false,
+            minLines = 3,
         )
     }
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    OutlinedTextField(
-        value = composerText,
-        onValueChange = {
-            composerText = it
-            onComposerChange(it)
-        },
-        label = { Text(fieldLabel(MetadataField.COMPOSER, R.string.metadata_composer, modifiedFields)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = MaterialTheme.shapes.extraLarge
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    OutlinedTextField(
-        value = lyricistText,
-        onValueChange = {
-            lyricistText = it
-            onLyricistChange(it)
-        },
-        label = { Text(fieldLabel(MetadataField.LYRICIST, R.string.metadata_lyricist, modifiedFields)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = MaterialTheme.shapes.extraLarge
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    OutlinedTextField(
-        value = commentText,
-        onValueChange = {
-            commentText = it
-            onCommentChange(it)
-        },
-        label = { Text(fieldLabel(MetadataField.COMMENT, R.string.metadata_comment, modifiedFields)) },
-        modifier = Modifier.fillMaxWidth(),
-        minLines = 3,
-        shape = MaterialTheme.shapes.extraLarge
-    )
 }
 
 @Composable
@@ -313,7 +294,6 @@ private fun LyricsField(
     modifiedFields: Set<MetadataField>,
     onLyricsChange: (String) -> Unit
 ) {
-    var lyricsText by remember(metadata.lyrics) { mutableStateOf(metadata.lyrics ?: "") }
     val lyricsScrolling = LocalLyricsScrolling.current
 
     // 拖拽(UserInput)到极限后照常把剩余量交给外层页面；fling 每帧的 SideEffect 与尾部惯性则吞掉，避免页面被带跑
@@ -331,24 +311,22 @@ private fun LyricsField(
         }
     }
 
-    OutlinedTextField(
-        value = lyricsText,
-        onValueChange = {
-            lyricsText = it
-            onLyricsChange(it)
-        },
+    MetadataValueField(
+        value = metadata.lyrics,
+        onValueChange = onLyricsChange,
+        label = stringResource(R.string.edit_lyrics),
+        isModified = MetadataField.LYRICS in modifiedFields,
         modifier = Modifier
             .fillMaxWidth()
             .height(400.dp)
             .nestedScroll(consumeFling),
-        label = { Text(fieldLabel(MetadataField.LYRICS, R.string.edit_lyrics, modifiedFields)) },
-        placeholder = { Text(stringResource(R.string.no_lyrics_added)) },
-        shape = MaterialTheme.shapes.extraLarge
+        singleLine = false,
+        placeholder = stringResource(R.string.no_lyrics_added),
     )
 }
 
 @Composable
-private fun FileInfoSection(audioFile: com.voxly.domain.model.AudioFile) {
+private fun FileInfoSection(audioFile: AudioFile) {
     FileInfoRow(stringResource(R.string.file_info_format), audioFile.format.displayName)
     FileInfoRow(stringResource(R.string.metadata_bitrate), "${audioFile.bitrate} kbps")
     FileInfoRow(stringResource(R.string.metadata_sample_rate), "${audioFile.sampleRate} Hz")

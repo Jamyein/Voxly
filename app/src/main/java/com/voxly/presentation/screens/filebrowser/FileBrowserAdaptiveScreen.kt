@@ -67,6 +67,7 @@ import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import com.voxly.presentation.components.chainNestedScrollConnections
 import com.voxly.presentation.components.InlineLibrarySearchOverlay
+import com.voxly.presentation.components.SelectionModeHaptics
 import com.voxly.presentation.components.SortMenuButton
 import com.voxly.presentation.components.adaptive.EmptyDetailPane
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
@@ -171,6 +172,9 @@ fun FileBrowserAdaptiveScreen(
     val listState = rememberLazyGridState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val isSelectionMode = selectedFiles.isNotEmpty()
+
+    SelectionModeHaptics(isSelectionMode)
+
     val canScrollToTop by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 }
     }
@@ -457,6 +461,7 @@ private fun FileBrowserListPane(
                     AllAudiosTabContent(
                         audios = displayedFiles,
                         selectedFilesState = selectedFilesState,
+                        sortOption = currentSortOption,
                         onFileClick = onFileClick,
                         onFileLongClick = onFileLongClick,
                         isRefreshing = isRefreshing,

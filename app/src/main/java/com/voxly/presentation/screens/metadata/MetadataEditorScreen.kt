@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SharedTransitionScope.SharedContentState
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -50,9 +51,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -61,11 +66,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.voxly.R
 import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
+import com.voxly.data.local.cover.CoverPaletteVariants
 import com.voxly.data.local.saf.SafGrantType
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
+import com.voxly.presentation.components.CoverTransitionBridge
+import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import com.voxly.presentation.ui.bitmapToJpegBytes
-import com.voxly.presentation.ui.loadMediaStoreAlbumArt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -78,6 +85,27 @@ import com.voxly.presentation.viewmodel.ConvertibleField
 import com.voxly.presentation.viewmodel.EditHistoryViewModel
 import com.voxly.domain.repository.RecentEdit
 import com.voxly.presentation.viewmodel.ReplayGainScanError
+
+/**
+ * Palette used by this editor visit.
+ *
+ * - Warm path (list prewarm / persisted cache / synchronous VM seed): the palette is already
+ *   present at first composition, so the page (and the shared-element transition into it) carries
+ *   the album's dynamic colors from frame one. Later cover edits update it live.
+ * - Cold miss: the page keeps the app's base theme for this whole visit instead of showing
+ *   wallpaper colors first and then snapping to album colors after the page has loaded
+ *   (割裂). The palette still resolves and is cached in the background, so the next visit opens
+ *   with the album colors already in place. Once the user edits the cover explicitly
+ *   ([coverTouchedByUser]), the newly computed palette applies immediately.
+ */
+@Composable
+private fun rememberEditorCoverPalette(
+    palette: CoverPaletteVariants?,
+    coverTouchedByUser: Boolean,
+): CoverPaletteVariants? {
+    val entryPalette = remember { palette }
+    return if (entryPalette != null || coverTouchedByUser) palette else null
+}
 
 /**
  * Metadata editor screen for viewing and editing audio file metadata.
@@ -137,6 +165,7 @@ fun MetadataEditorScreen(
     }
 
     val coverFetchMessage by viewModel.coverFetchMessage.collectAsStateWithLifecycle(initialValue = null)
+    val coverArtTouchedByUser by viewModel.coverArtTouchedByUser.collectAsStateWithLifecycle()
     val isLyricsTimestampFormatted by viewModel.isLyricsTimestampFormatted.collectAsStateWithLifecycle()
     val metadataEditorDynamicAlbumColor by viewModel.metadataEditorDynamicAlbumColor.collectAsStateWithLifecycle()
 
@@ -203,6 +232,19 @@ fun MetadataEditorScreen(
         }
     }
 
+    // 无未保存改动时的返回手势由本页接管，不让 NavDisplay 在手势一开始就进入预测性返回
+    // 预览：首次预览会以 deferred 共享过渡首次组合返回目标（歌曲列表），在封面位置闪出一帧
+    // 未套上 morph 裁剪的占位层（即使随后取消手势也会出现；取消后再次手势因状态已建立而不再
+    // 复现）。拖动过程不做页内预览；手势完成走正常 pop 共享过渡，取消则原地不动。
+    PredictiveBackHandler(enabled = !hasUnsavedChanges) { progress ->
+        try {
+            progress.collect { /* no preview during drag; animate on commit */ }
+            onNavigateBack()
+        } catch (e: CancellationException) {
+            // Cancelled: stay on the editor.
+        }
+    }
+
     val launcherState = MetadataEditorLaunchers(
         onImageResult = { bytes -> viewModel.updateAlbumArt(bytes) },
         onTakePhotoResult = { bytes -> viewModel.updateAlbumArt(bytes) },
@@ -245,33 +287,17 @@ fun MetadataEditorScreen(
     }
 
     val currentSuccessState = uiState as? MetadataEditorUiState.Success
-    val albumArtBytes = editedMetadata?.albumArt ?: currentSuccessState?.editedMetadata?.albumArt
-    val coverAlbumId = currentSuccessState?.audioFile?.coverAlbumId
     val isDarkTheme = isSystemInDarkTheme()
-
-    val dynamicPalette by produceState<MetadataEditorDynamicPalette?>(
-        initialValue = null,
-        albumArtBytes,
-        coverAlbumId,
-        isDarkTheme,
-        metadataEditorDynamicAlbumColor
-    ) {
-        if (!metadataEditorDynamicAlbumColor) {
-            value = null
-            return@produceState
-        }
-        val fallbackBitmap = if (albumArtBytes == null && coverAlbumId != null && coverAlbumId > 0) {
-            withContext(Dispatchers.IO) {
-                loadMediaStoreAlbumArt(context, coverAlbumId)
-            }
-        } else {
-            null
-        }
-        value = MetadataEditorDynamicPaletteResolver.resolve(
-            albumArtBytes = albumArtBytes,
-            fallbackBitmap = fallbackBitmap,
-            isDarkTheme = isDarkTheme
-        )
+    // Palette comes from the ViewModel (shared cache + list prewarm + disk cache), never from a
+    // composable-side async resolve. Warm entries are available at first composition so the page
+    // opens with the album colors already applied; a cold-miss entry never swaps the theme after
+    // load (see rememberEditorCoverPalette).
+    val coverPalette by viewModel.coverPalette.collectAsStateWithLifecycle()
+    val activePalette = rememberEditorCoverPalette(coverPalette, coverArtTouchedByUser)
+    val dynamicPalette = if (metadataEditorDynamicAlbumColor) {
+        activePalette?.forDarkTheme(isDarkTheme)
+    } else {
+        null
     }
 
     MetadataEditorDynamicTheme(dynamicPalette = dynamicPalette) {
@@ -306,6 +332,7 @@ fun MetadataEditorScreen(
                 albumArt = editedMetadata?.albumArt,
                 coverAlbumId = (uiState as? MetadataEditorUiState.Success)?.audioFile?.coverAlbumId,
                 coverUri = coverUri,
+                coverArtTouchedByUser = coverArtTouchedByUser,
                 bottomPadding = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + 80.dp,
                 modifiedFields = modifiedFields,
                 coverTag = coverTag,
@@ -410,7 +437,7 @@ fun MetadataEditorScreen(
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 private fun MetadataEditorScaffoldContent(
     uiState: MetadataEditorUiState,
@@ -420,6 +447,7 @@ private fun MetadataEditorScaffoldContent(
     albumArt: ByteArray?,
     coverAlbumId: Long?,
     coverUri: String? = null,
+    coverArtTouchedByUser: Boolean = false,
     bottomPadding: androidx.compose.ui.unit.Dp,
     modifiedFields: Set<MetadataField>,
     coverTag: String?,
@@ -454,6 +482,41 @@ private fun MetadataEditorScaffoldContent(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     var showLoadingIndicator by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val displayedPainterState = remember(filePath) {
+        mutableStateOf(CoverTransitionBridge.takeSource(filePath))
+    }
+
+    DisposableEffect(filePath) {
+        onDispose { CoverTransitionBridge.clear(filePath) }
+    }
+
+    val coverKey = coverTag ?: createAlbumArtSharedElementKey(filePath)
+    val sharedContentState = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) { rememberSharedContentState(key = coverKey) }
+    } else {
+        null
+    }
+    // 显示源与编辑载荷分离：未改封面前保持列表/过渡所用的稳定 URI，避免内嵌字节到达时
+    // URI→ByteArray 触发第二次解码与闪烁。字节仍加载用于保存，仅在用户改封面后作为显示源。
+    val coverFallbackUri = remember(coverUri, coverAlbumId, coverArtTouchedByUser) {
+        if (coverArtTouchedByUser) {
+            null
+        } else {
+            coverUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                ?: coverAlbumId?.takeIf { it > 0 }?.let { albumId ->
+                    android.content.ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
+                }
+        }
+    }
+
+    // 用户移除封面：同步关掉桥接占位，避免 albumArtRequest 变 null 的那一帧复用旧 Painter。
+    val coverRemoved = coverArtTouchedByUser && albumArt == null
+    LaunchedEffect(coverRemoved) {
+        if (coverRemoved) {
+            displayedPainterState.value = null
+        }
+    }
 
     LaunchedEffect(uiState) {
         if (uiState is MetadataEditorUiState.Loading) {
@@ -469,26 +532,20 @@ private fun MetadataEditorScaffoldContent(
         contentAlignment = Alignment.Center
     ) {
         when (val state = uiState) {
-            is MetadataEditorUiState.Loading -> {
-                if (showLoadingIndicator) {
-                    LoadingIndicator()
-                }
-            }
-            is MetadataEditorUiState.Saving -> {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LoadingIndicator()
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(stringResource(R.string.saving_metadata))
-                }
-            }
-            is MetadataEditorUiState.Success -> {
-                MetadataEditorSuccessContent(
-                    filePath = filePath,
+            is MetadataEditorUiState.Loading, is MetadataEditorUiState.Success -> {
+                // Loading 与 Success 共用同一个组合槽位：AlbumArtSection 不随 TagLib 读取完成而
+                // 卸载/重建，避免共享元素在过渡中途被取消或重新录制导致闪烁。
+                MetadataEditorContent(
                     state = state,
-                    editedMetadata = editedMetadata ?: state.editedMetadata,
+                    filePath = filePath,
+                    editedMetadata = editedMetadata ?: (state as? MetadataEditorUiState.Success)?.editedMetadata,
                     albumArt = albumArt,
-                    coverAlbumId = coverAlbumId,
-                    coverUri = coverUri,
+                    coverFallbackUri = coverFallbackUri,
+                    coverRemoved = coverRemoved,
+                    showLoadingIndicator = showLoadingIndicator,
+                    scrollState = scrollState,
+                    displayedPainterState = displayedPainterState,
+                    sharedContentState = sharedContentState,
                     bottomPadding = bottomPadding,
                     modifiedFields = modifiedFields,
                     coverTag = coverTag,
@@ -522,6 +579,13 @@ private fun MetadataEditorScaffoldContent(
                     animatedVisibilityScope = animatedVisibilityScope
                 )
             }
+            is MetadataEditorUiState.Saving -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    LoadingIndicator()
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(stringResource(R.string.saving_metadata))
+                }
+            }
             is MetadataEditorUiState.Error -> {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
@@ -540,15 +604,19 @@ private fun MetadataEditorScaffoldContent(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
-private fun MetadataEditorSuccessContent(
+private fun MetadataEditorContent(
+    state: MetadataEditorUiState,
     filePath: String,
-    state: MetadataEditorUiState.Success,
-    editedMetadata: com.voxly.domain.model.AudioMetadata,
+    editedMetadata: com.voxly.domain.model.AudioMetadata?,
     albumArt: ByteArray?,
-    coverAlbumId: Long?,
-    coverUri: String? = null,
+    coverFallbackUri: Uri?,
+    coverRemoved: Boolean,
+    showLoadingIndicator: Boolean,
+    scrollState: androidx.compose.foundation.ScrollState,
+    displayedPainterState: MutableState<Painter?>,
+    sharedContentState: SharedContentState?,
     bottomPadding: androidx.compose.ui.unit.Dp,
     modifiedFields: Set<MetadataField>,
     coverTag: String?,
@@ -578,70 +646,82 @@ private fun MetadataEditorSuccessContent(
     onSave: () -> Unit,
     onSyncDebouncedFields: () -> Unit,
     floatingToolbarScrollBehavior: androidx.compose.material3.FloatingToolbarScrollBehavior,
-    modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
-    val context = LocalContext.current
-
-    val scrollState = rememberScrollState()
+    val successState = state as? MetadataEditorUiState.Success
     val shouldEnhanceToolbarShadow by remember {
         derivedStateOf { scrollState.isScrollInProgress || scrollState.value > 0 }
     }
+    val overlayClipViewport = remember { mutableStateOf(Rect.Zero) }
 
-    // 无内嵌封面时的回退封面，按"离文件最近"的顺序（与列表行 CoverUriProvider 同一条链）：
-    // 1) NavKey 携带的列表行同款 URI（folder → 内嵌 → 专辑图；同 memoryCacheKey，共享过渡首帧直接出图）；
-    // 2) MediaStore 专辑图 —— coverAlbumId 只在专辑是真标签时非空，避免借用按文件夹名派生的专辑图。
-    // albumArt（内嵌原始字节）就绪后 ByteArray 无感覆盖。
-    val coverFallbackUri = remember(coverUri, coverAlbumId, albumArt) {
-        if (albumArt != null) {
-            null
-        } else {
-            coverUri?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
-                ?: coverAlbumId?.takeIf { it > 0 }?.let { albumId ->
-                    android.content.ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
-                }
-        }
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
-        MetadataFormContent(
-            metadata = editedMetadata,
-            audioFile = state.audioFile,
-            albumArtFallbackUri = coverFallbackUri,
-            bottomPadding = bottomPadding,
-            scrollState = scrollState,
-            nestedScrollModifier = Modifier,
-            modifiedFields = modifiedFields,
-            onTitleChange = onTitleChange,
-            onArtistChange = onArtistChange,
-            onAlbumChange = onAlbumChange,
-            onAlbumArtistChange = onAlbumArtistChange,
-            onYearChange = onYearChange,
-            onGenreChange = onGenreChange,
-            onComposerChange = onComposerChange,
-            onLyricistChange = onLyricistChange,
-            onCommentChange = onCommentChange,
-            onLyricsChange = onLyricsChange,
-            onTrackNumberChange = onTrackNumberChange,
-            onDiscNumberChange = onDiscNumberChange,
-            onPickAlbumArt = onPickAlbumArt,
-            coverTag = coverTag,
-            onZoomAlbumArt = onZoomAlbumArt,
-            onRotateAlbumArt = onRotateAlbumArt,
-            onRemoveAlbumArt = onRemoveAlbumArt,
-            replayGainSection = {
-                MetadataReplayGainSection(
-                    viewModel = viewModel,
-                    onScanReplayGain = onScanReplayGain,
-                    onClearReplayGain = onClearReplayGain
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { overlayClipViewport.value = it.boundsInRoot() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(scrollState)
+                .padding(
+                    start = 16.dp,
+                    top = 16.dp,
+                    end = 16.dp,
+                    bottom = 16.dp + bottomPadding
                 )
-            },
-            sharedTransitionScope = sharedTransitionScope,
-            animatedVisibilityScope = animatedVisibilityScope
-        )
+        ) {
+            AlbumArtSection(
+                albumArt = editedMetadata?.albumArt ?: albumArt,
+                fallbackUri = coverFallbackUri,
+                onPickAlbumArt = if (successState != null) onPickAlbumArt else ({ }),
+                coverTag = coverTag,
+                onZoomAlbumArt = if (successState != null) onZoomAlbumArt else ({ }),
+                onRotateAlbumArt = if (successState != null) onRotateAlbumArt else ({ }),
+                onRemoveAlbumArt = if (successState != null) onRemoveAlbumArt else ({ }),
+                filePath = filePath,
+                formatLabel = successState?.audioFile?.format?.displayName,
+                displayedPainterState = displayedPainterState,
+                coverRemoved = coverRemoved,
+                overlayClipViewport = overlayClipViewport,
+                sharedContentState = sharedContentState,
+                sharedTransitionScope = sharedTransitionScope,
+                animatedContentScope = animatedVisibilityScope
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            if (successState != null && editedMetadata != null) {
+                MetadataFieldsContent(
+                    metadata = editedMetadata,
+                    audioFile = successState.audioFile,
+                    modifiedFields = modifiedFields,
+                    onTitleChange = onTitleChange,
+                    onArtistChange = onArtistChange,
+                    onAlbumChange = onAlbumChange,
+                    onAlbumArtistChange = onAlbumArtistChange,
+                    onYearChange = onYearChange,
+                    onGenreChange = onGenreChange,
+                    onComposerChange = onComposerChange,
+                    onLyricistChange = onLyricistChange,
+                    onCommentChange = onCommentChange,
+                    onLyricsChange = onLyricsChange,
+                    onTrackNumberChange = onTrackNumberChange,
+                    onDiscNumberChange = onDiscNumberChange,
+                    replayGainSection = {
+                        MetadataReplayGainSection(
+                            viewModel = viewModel,
+                            onScanReplayGain = onScanReplayGain,
+                            onClearReplayGain = onClearReplayGain
+                        )
+                    }
+                )
+            } else if (showLoadingIndicator) {
+                LoadingIndicator()
+            }
+        }
 
-        Box(
+        if (successState != null && editedMetadata != null) {
+            Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(start = 16.dp, end = 16.dp)
@@ -671,7 +751,7 @@ private fun MetadataEditorSuccessContent(
                         onClick = {
                             onNavigateToLyricsSelector(
                                 editedMetadata.lyrics,
-                                editedMetadata.getDisplayTitle(state.audioFile.name),
+                                editedMetadata.getDisplayTitle(successState.audioFile.name),
                                 editedMetadata.artist ?: "",
                                 editedMetadata.album ?: "",
                                 editedMetadata.albumArt
@@ -717,6 +797,7 @@ private fun MetadataEditorSuccessContent(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -896,13 +977,12 @@ private fun MetadataReplayGainSection(
 }
 
 /**
- * Main metadata form content.
+ * Editable metadata fields, shown below the shared cover once loading succeeds.
  */
 @Composable
-private fun MetadataFormContent(
+private fun MetadataFieldsContent(
     metadata: com.voxly.domain.model.AudioMetadata,
     audioFile: com.voxly.domain.model.AudioFile,
-    albumArtFallbackUri: android.net.Uri? = null,
     modifiedFields: Set<MetadataField>,
     onTitleChange: (String) -> Unit,
     onArtistChange: (String) -> Unit,
@@ -916,69 +996,34 @@ private fun MetadataFormContent(
     onLyricsChange: (String) -> Unit,
     onTrackNumberChange: (String, String) -> Unit,
     onDiscNumberChange: (String, String) -> Unit,
-    onPickAlbumArt: () -> Unit,
-    coverTag: String? = null,
-    onZoomAlbumArt: () -> Unit,
-    onRotateAlbumArt: () -> Unit,
-    onRemoveAlbumArt: () -> Unit,
-    replayGainSection: (@Composable () -> Unit)? = null,
-    bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
-    scrollState: androidx.compose.foundation.ScrollState = rememberScrollState(),
-    nestedScrollModifier: Modifier = Modifier,
-    sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null
+    replayGainSection: (@Composable () -> Unit)? = null
 ) {
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) {
         focusManager.clearFocus()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(nestedScrollModifier)
-            .imePadding()
-            .verticalScroll(scrollState)
-            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomPadding)
-    ) {
-        AlbumArtSection(
-            albumArt = metadata.albumArt,
-            fallbackUri = albumArtFallbackUri,
-            onPickAlbumArt = onPickAlbumArt,
-            coverTag = coverTag,
-            onZoomAlbumArt = onZoomAlbumArt,
-            onRotateAlbumArt = onRotateAlbumArt,
-            onRemoveAlbumArt = onRemoveAlbumArt,
-            filePath = audioFile.path,
-            formatLabel = audioFile.format.displayName,
-            sharedTransitionScope = sharedTransitionScope,
-            animatedContentScope = animatedVisibilityScope
-        )
+    MetadataFieldsSection(
+        metadata = metadata,
+        modifiedFields = modifiedFields,
+        onTitleChange = onTitleChange,
+        onArtistChange = onArtistChange,
+        onAlbumChange = onAlbumChange,
+        onAlbumArtistChange = onAlbumArtistChange,
+        onYearChange = onYearChange,
+        onGenreChange = onGenreChange,
+        onComposerChange = onComposerChange,
+        onLyricistChange = onLyricistChange,
+        onCommentChange = onCommentChange,
+        onLyricsChange = onLyricsChange,
+        onTrackNumberChange = onTrackNumberChange,
+        onDiscNumberChange = onDiscNumberChange,
+        audioFile = audioFile
+    )
 
-        Spacer(modifier = Modifier.height(16.dp))
+    Spacer(modifier = Modifier.height(16.dp))
 
-        MetadataFieldsSection(
-            metadata = metadata,
-            modifiedFields = modifiedFields,
-            onTitleChange = onTitleChange,
-            onArtistChange = onArtistChange,
-            onAlbumChange = onAlbumChange,
-            onAlbumArtistChange = onAlbumArtistChange,
-            onYearChange = onYearChange,
-            onGenreChange = onGenreChange,
-            onComposerChange = onComposerChange,
-            onLyricistChange = onLyricistChange,
-            onCommentChange = onCommentChange,
-onLyricsChange = onLyricsChange,
-            onTrackNumberChange = onTrackNumberChange,
-            onDiscNumberChange = onDiscNumberChange,
-            audioFile = audioFile
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        replayGainSection?.invoke()
-    }
+    replayGainSection?.invoke()
 }
 
 @Composable
@@ -988,18 +1033,18 @@ private fun MetadataEditorTopAppBar(
     scrollBehavior: TopAppBarScrollBehavior? = null,
     modifier: Modifier = Modifier
 ) {
-    // Deliberately a bespoke top bar (not the shared VoxlyTopAppBar): the editor runs under a
-    // dynamic-color theme where the container MUST follow background/onBackground from the
-    // dynamic palette, not the static surface tokens.
+    // The editor's content sits on a Surface (surface/onSurface tokens), and this bar may be
+    // rendered while the dynamic cover palette is active. Use the same surface token for both
+    // the rest and scrolled states so the bar always matches the content background exactly.
     TopAppBar(
         title = { Text(stringResource(R.string.edit_metadata)) },
         scrollBehavior = scrollBehavior,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            titleContentColor = MaterialTheme.colorScheme.onBackground,
-            navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
-            actionIconContentColor = MaterialTheme.colorScheme.onBackground
+            containerColor = MaterialTheme.colorScheme.surface,
+            scrolledContainerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+            actionIconContentColor = MaterialTheme.colorScheme.onSurface
         ),
         navigationIcon = {
             FilledTonalIconButton(onClick = onBack) {

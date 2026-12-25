@@ -20,9 +20,6 @@ import kotlinx.coroutines.delay
 
 private const val PRELOAD_AHEAD_DEFAULT = 5
 private const val PRELOAD_BEHIND_DEFAULT = 2
-// 列表行封面（48-72dp 显示）的预加载像素：200px 覆盖所有密度的行封面显示，避免硬编码 300px
-// 对网格封面（[AlbumCoverDecodeSize] 解码）造成小尺寸条目复用（INEXACT 兼容范围内会直接拿小图放大）。
-private const val PRELOAD_LIST_PX = 200
 
 /**
  * A cover source as resolved by the renderer: (filePath, coverAlbumId).
@@ -38,11 +35,12 @@ fun LazyListCoverPreloader(
 ) {
     val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
     val visibleItemCount by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.size } }
+    val density = LocalDensity.current
     CoverPreloader(
         firstVisibleIndex = firstVisibleIndex,
         visibleItemCount = visibleItemCount,
         covers = covers,
-        preloadSizePx = PRELOAD_LIST_PX
+        preloadSizePx = with(density) { AlbumCoverDecodeSize.roundToPx() }
     )
 }
 

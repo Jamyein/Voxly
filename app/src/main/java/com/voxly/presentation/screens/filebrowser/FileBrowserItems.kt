@@ -3,7 +3,6 @@ package com.voxly.presentation.screens.filebrowser
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,8 +61,6 @@ import com.voxly.presentation.screens.album.getAlbumDisplayYearString
 import com.voxly.presentation.theme.MaterialShapes
 import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
-import com.voxly.presentation.theme.rememberSharedElementTextBoundsTransform
-import com.voxly.presentation.theme.rememberSharedElementTitleBoundsTransform
 import com.voxly.presentation.theme.VoxlyStyles
 import timber.log.Timber
 
@@ -169,7 +165,7 @@ internal fun AlbumGridItem(
     val trackCountText = stringResource(R.string.track_count, album.files.size)
     val albumCoverKey = createAlbumCoverSharedElementKey(album.name, album.albumArtist)
     val albumTitleKey = createAlbumTitleSharedElementKey(album.name, album.albumArtist)
-    val albumArtistKey = album.albumArtist?.let { createAlbumArtistTextSharedElementKey(album.name, album.albumArtist) }
+    val albumArtistKey = createAlbumArtistTextSharedElementKey(album.name, album.albumArtist)
     val infoRestText = remember(album, albumYear, trackCountText) {
         buildString {
             append(trackCountText)
@@ -239,20 +235,11 @@ internal fun AlbumGridItem(
                     size = AlbumCoverDecodeSize,
                     modifier = Modifier.fillMaxSize(),
                     crossfade = false,
+                    handoffPainter = CoverTransitionBridge.coverByPath[coverFile.path],
                     onSuccess = { result ->
                         CoverTransitionBridge.publishSource(coverFile.path, result.painter)
                     }
                 )
-                // 封面连续性桥：pop 回网格时同步读详情页发布的 Painter（key = 瓦片自己的
-                // coverFile.path，NavKey 的 initialCoverPath 与之同源），盖住瓦片异步重加载的占位层。
-                CoverTransitionBridge.coverByPath[coverFile.path]?.let { painter ->
-                    Image(
-                        painter = painter,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
             } else {
                 Box(
                     modifier = Modifier
@@ -282,12 +269,10 @@ internal fun AlbumGridItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = if (canUseSharedTransition) {
                     with(sharedTransitionScope) {
-                        Modifier.sharedBounds(
+                        Modifier.sharedElement(
                             rememberSharedContentState(key = albumTitleKey),
                             animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = rememberSharedElementTitleBoundsTransform(),
-                            // Text: scale instead of re-measure so titles don't reflow mid-morph.
-                            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                            boundsTransform = rememberSharedElementBoundsTransform(),
                         )
                     }
                 } else Modifier
@@ -298,13 +283,12 @@ internal fun AlbumGridItem(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = if (canUseSharedTransition && albumArtistKey != null) {
+                modifier = if (canUseSharedTransition) {
                     with(sharedTransitionScope) {
-                        Modifier.sharedBounds(
+                        Modifier.sharedElement(
                             rememberSharedContentState(key = albumArtistKey),
                             animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = rememberSharedElementTextBoundsTransform(),
-                            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                            boundsTransform = rememberSharedElementBoundsTransform(),
                         )
                     }
                 } else Modifier

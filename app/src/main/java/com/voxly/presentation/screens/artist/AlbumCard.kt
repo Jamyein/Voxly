@@ -15,6 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +42,9 @@ fun AlbumCard(
     modifier: Modifier = Modifier
 ) {
     val scrim = MaterialTheme.colorScheme.scrim
+    // Text sits on the scrim, not on the surface: onSurface is near-black in the light
+    // theme, so derive the content color from the scrim itself to stay readable in both.
+    val onScrim = remember(scrim) { if (scrim.luminance() > 0.5f) Color.Black else Color.White }
     val scrimBrush = remember(scrim) {
         Brush.verticalGradient(
             colors = listOf(
@@ -86,13 +91,13 @@ fun AlbumCard(
                 Text(
                     text = albumYear.toString(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                    color = onScrim.copy(alpha = 0.8f)
                 )
             }
             Text(
                 text = albumName,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = onScrim,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )

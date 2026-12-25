@@ -1,9 +1,14 @@
 package com.voxly.presentation.screens.filebrowser
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -54,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,6 +70,8 @@ import com.voxly.data.local.DirFileSortOption
 import com.voxly.domain.model.AudioFile
 import com.voxly.presentation.components.LibraryRefreshBox
 import com.voxly.presentation.components.InlineLibrarySearchOverlay
+import com.voxly.presentation.components.SelectionModeHaptics
+import com.voxly.presentation.components.SelectionModeTransition
 import com.voxly.presentation.components.SortMenuButton
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyTopAppBar
@@ -107,6 +115,7 @@ fun DirectoryContentAdaptiveScreen(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
+    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val navigator = rememberListDetailPaneScaffoldNavigator<AudioFile>()
     var fileSwitchCounter by remember { mutableIntStateOf(0) }
@@ -144,6 +153,8 @@ fun DirectoryContentAdaptiveScreen(
     )
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val isSelectionMode = selectedFiles.isNotEmpty()
+
+    SelectionModeHaptics(isSelectionMode)
 
     LaunchedEffect(isSinglePane) {
         if (isSinglePane && isSelectionMode) {
@@ -199,6 +210,8 @@ fun DirectoryContentAdaptiveScreen(
     var showOnlineMetadataDialog by remember { mutableStateOf(false) }
     var showSingleFileRenameDialog by remember { mutableStateOf(false) }
     var showSingleFileDeleteDialog by remember { mutableStateOf(false) }
+    var showSingleFileOnlineMetadataDialog by remember { mutableStateOf(false) }
+    var showSingleFileFixMetadataDialog by remember { mutableStateOf(false) }
     var currentSingleFile by remember { mutableStateOf<AudioFile?>(null) }
 
     ListDetailPaneScaffold(
@@ -278,6 +291,14 @@ fun DirectoryContentAdaptiveScreen(
                         currentSingleFile = audioFile
                         showSingleFileDeleteDialog = true
                     },
+                    onSingleFileOnlineMetadata = { audioFile ->
+                        currentSingleFile = audioFile
+                        showSingleFileOnlineMetadataDialog = true
+                    },
+                    onSingleFileFixMetadata = { audioFile ->
+                        currentSingleFile = audioFile
+                        showSingleFileFixMetadataDialog = true
+                    },
                     modifier = Modifier.fillMaxSize(),
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope
@@ -305,6 +326,15 @@ fun DirectoryContentAdaptiveScreen(
         }
     )
 
+    val showSingleFileBatchResultToast: (com.voxly.domain.model.BatchResult) -> Unit = { result ->
+        Toast.makeText(
+            context,
+            if (result.failedCount == 0) context.getString(R.string.success)
+            else result.failedItems.firstOrNull()?.reason ?: context.getString(R.string.failed),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     DirectoryDialogsAndSheets(
         showBatchOperationsMenu = showBatchOperationsMenu,
         onShowBatchOperationsMenuChange = { showBatchOperationsMenu = it },
@@ -324,6 +354,52 @@ fun DirectoryContentAdaptiveScreen(
         onShowSingleFileRenameDialogChange = { showSingleFileRenameDialog = it },
         showSingleFileDeleteDialog = showSingleFileDeleteDialog,
         onShowSingleFileDeleteDialogChange = { showSingleFileDeleteDialog = it },
+        showSingleFileOnlineMetadataDialog = showSingleFileOnlineMetadataDialog,
+        onShowSingleFileOnlineMetadataDialogChange = { showSingleFileOnlineMetadataDialog = it },
+        showSingleFileFixMetadataDialog = showSingleFileFixMetadataDialog,
+        onShowSingleFileFixMetadataDialogChange = { showSingleFileFixMetadataDialog = it },
+        onConfirmSingleFileRename = { newName ->
+            val file = currentSingleFile
+            if (file != null) {
+                showSingleFileRenameDialog = false
+                scanViewModel.renameSingleFile(file.path, newName) { success, message ->
+                    Toast.makeText(
+                        context,
+                        if (success) context.getString(R.string.rename_file_success)
+                        else message ?: context.getString(R.string.rename_file_failed),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        },
+        onConfirmSingleFileDelete = {
+            val file = currentSingleFile
+            if (file != null) {
+                showSingleFileDeleteDialog = false
+                scanViewModel.deleteSingleFile(file.path) { success, message ->
+                    Toast.makeText(
+                        context,
+                        if (success) context.getString(R.string.delete_file_success)
+                        else message ?: context.getString(R.string.delete_file_failed),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        },
+        onConfirmSingleFileOnlineMetadata = { options ->
+            val file = currentSingleFile
+            if (file != null) {
+                showSingleFileOnlineMetadataDialog = false
+                batchViewModel.batchFetchOnlineMetadata(listOf(file.path), options, showSingleFileBatchResultToast)
+            }
+        },
+        onConfirmSingleFileFixMetadata = { options ->
+            val file = currentSingleFile
+            if (file != null) {
+                showSingleFileFixMetadataDialog = false
+                batchViewModel.batchFixMetadata(listOf(file.path), options, showSingleFileBatchResultToast)
+            }
+        },
         currentSingleFile = currentSingleFile,
         selectedFilesCount = selectedFiles.size
     )
@@ -367,6 +443,8 @@ private fun DirectoryListPane(
     onReplayGain: () -> Unit,
     onSingleFileRename: (AudioFile) -> Unit,
     onSingleFileDelete: (AudioFile) -> Unit,
+    onSingleFileOnlineMetadata: (AudioFile) -> Unit,
+    onSingleFileFixMetadata: (AudioFile) -> Unit,
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
@@ -402,6 +480,7 @@ private fun DirectoryListPane(
                 selectedFilesState = selectedFilesState,
                 canScrollToTop = canScrollToTop,
                 listState = listState,
+                currentSortOption = currentSortOption,
                 scrollBehavior = scrollBehavior,
                 floatingToolbarScrollBehavior = floatingToolbarScrollBehavior,
                 onFileClick = onNavigateToMetadata,
@@ -416,6 +495,8 @@ private fun DirectoryListPane(
                 onReplayGain = onReplayGain,
                 onSingleFileRename = onSingleFileRename,
                 onSingleFileDelete = onSingleFileDelete,
+                onSingleFileOnlineMetadata = onSingleFileOnlineMetadata,
+                onSingleFileFixMetadata = onSingleFileFixMetadata,
                 modifier = Modifier.fillMaxSize(),
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope
@@ -452,19 +533,34 @@ private fun DirectoryListTopAppBar(
     modifier: Modifier = Modifier
 ) {
     var isSortExpanded by remember { mutableStateOf(false) }
+    val selectionTransform = SelectionModeTransition.contentTransform()
+
+    LaunchedEffect(isSelectionMode) {
+        if (isSelectionMode) isSortExpanded = false
+    }
 
     VoxlyTopAppBar(
         large = true,
         theme = TopBarTheme.Library,
         title = {
-            if (isSelectionMode) {
-                Text("$selectedFilesSize selected")
-            } else {
-                Text(
-                    text = directoryName,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            AnimatedContent(
+                targetState = isSelectionMode,
+                transitionSpec = { selectionTransform },
+                label = "selectionTitle"
+            ) { selecting ->
+                if (selecting) {
+                    Text(
+                        text = "$selectedFilesSize selected",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = directoryName,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         },
         scrollBehavior = scrollBehavior,
@@ -478,39 +574,47 @@ private fun DirectoryListTopAppBar(
             }
         },
         actions = {
-            if (isSelectionMode) {
-                IconButton(onClick = {
-                    if (selectedFilesSize == totalFilesSize) {
-                        onClearSelection()
-                    } else {
-                        onSelectAll()
-                    }
-                }) {
-                    Text(
+            AnimatedContent(
+                targetState = isSelectionMode,
+                transitionSpec = { selectionTransform },
+                label = "selectionActions"
+            ) { selecting ->
+                if (selecting) {
+                    IconButton(onClick = {
                         if (selectedFilesSize == totalFilesSize) {
-                            stringResource(R.string.deselect_all)
+                            onClearSelection()
                         } else {
-                            stringResource(R.string.select_all)
+                            onSelectAll()
                         }
-                    )
+                    }) {
+                        Text(
+                            if (selectedFilesSize == totalFilesSize) {
+                                stringResource(R.string.deselect_all)
+                            } else {
+                                stringResource(R.string.select_all)
+                            }
+                        )
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onShowSearchSheet) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = stringResource(R.string.cd_search)
+                            )
+                        }
+                        SortMenuButton(
+                            expanded = isSortExpanded,
+                            onExpandedChange = { isSortExpanded = it },
+                            currentSortOption = currentSortOption,
+                            options = DirFileSortOption.entries,
+                            optionLabelResId = { it.labelResId() },
+                            contentDescription = "Sort",
+                            onSortOptionChange = onSortOptionChange
+                        )
+                    }
                 }
-            } else {
-                IconButton(onClick = onShowSearchSheet) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search"
-                    )
-                }
-                SortMenuButton(
-                    expanded = isSortExpanded,
-                    onExpandedChange = { isSortExpanded = it },
-                    currentSortOption = currentSortOption,
-                    options = DirFileSortOption.entries,
-                    optionLabelResId = { it.labelResId() },
-                    contentDescription = "Sort",
-                    onSortOptionChange = onSortOptionChange
-                )
-                }
+            }
         },
         modifier = modifier
     )
@@ -527,6 +631,7 @@ private fun DirectoryListBody(
     selectedFilesState: State<Set<String>>,
     canScrollToTop: Boolean,
     listState: LazyListState,
+    currentSortOption: DirFileSortOption,
     scrollBehavior: androidx.compose.material3.TopAppBarScrollBehavior? = null,
     floatingToolbarScrollBehavior: androidx.compose.material3.FloatingToolbarScrollBehavior,
     onFileClick: (AudioFile) -> Unit,
@@ -541,11 +646,20 @@ private fun DirectoryListBody(
     onReplayGain: () -> Unit,
     onSingleFileRename: (AudioFile) -> Unit,
     onSingleFileDelete: (AudioFile) -> Unit,
+    onSingleFileOnlineMetadata: (AudioFile) -> Unit,
+    onSingleFileFixMetadata: (AudioFile) -> Unit,
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val animatedBottomPadding by animateDpAsState(
+        targetValue = if (isSelectionMode) 80.dp else 16.dp + navBarsBottomInset(),
+        animationSpec = SelectionModeTransition.spatialSpec(),
+        label = "selectionBottomPadding"
+    )
+    val toolbarEnter = SelectionModeTransition.toolbarEnter()
+    val toolbarExit = SelectionModeTransition.toolbarExit()
 
     Box(
         modifier = modifier,
@@ -566,11 +680,14 @@ private fun DirectoryListBody(
                         isSelectionMode = isSelectionMode,
                         selectedFilesState = selectedFilesState,
                         listState = listState,
+                        currentSortOption = currentSortOption,
                         onFileClick = onFileClick,
                         onFileLongClick = onFileLongClick,
                         onSingleFileRename = onSingleFileRename,
                         onSingleFileDelete = onSingleFileDelete,
-                        bottomPadding = if (isSelectionMode) 80.dp else 16.dp + navBarsBottomInset(),
+                        onSingleFileOnlineMetadata = onSingleFileOnlineMetadata,
+                        onSingleFileFixMetadata = onSingleFileFixMetadata,
+                        bottomPadding = animatedBottomPadding,
                         modifier = Modifier.fillMaxSize(),
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope
@@ -579,7 +696,12 @@ private fun DirectoryListBody(
             }
         }
 
-        if (isSelectionMode) {
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = toolbarEnter,
+            exit = toolbarExit,
+            label = "selectionToolbar"
+        ) {
             BatchOperationsToolbar(
                 expanded = true,
                 scrollBehavior = floatingToolbarScrollBehavior,
@@ -593,7 +715,12 @@ private fun DirectoryListBody(
             )
         }
 
-        if (canScrollToTop && displayedFiles.isNotEmpty() && !isSelectionMode) {
+        AnimatedVisibility(
+            visible = canScrollToTop && displayedFiles.isNotEmpty() && !isSelectionMode,
+            enter = toolbarEnter,
+            exit = toolbarExit,
+            label = "backToTopFab"
+        ) {
             SmallFloatingActionButton(
                 onClick = {
                     coroutineScope.launch {
@@ -626,10 +753,13 @@ private fun DirectoryFileListContent(
     isSelectionMode: Boolean,
     selectedFilesState: State<Set<String>>,
     listState: LazyListState,
+    currentSortOption: DirFileSortOption,
     onFileClick: (AudioFile) -> Unit,
     onFileLongClick: (AudioFile) -> Unit,
     onSingleFileRename: (AudioFile) -> Unit,
     onSingleFileDelete: (AudioFile) -> Unit,
+    onSingleFileOnlineMetadata: (AudioFile) -> Unit,
+    onSingleFileFixMetadata: (AudioFile) -> Unit,
     bottomPadding: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -646,6 +776,7 @@ private fun DirectoryFileListContent(
             AudioFileListWithIndexer(
                 files = displayedFiles,
                 listState = listState,
+                sortOption = currentSortOption,
                 modifier = Modifier.fillMaxSize(),
                 selectedFilesState = selectedFilesState,
                 onFileClick = onFileClick,
@@ -653,8 +784,8 @@ private fun DirectoryFileListContent(
                 onEditFileMetadata = onFileClick,
                 onRenameFile = onSingleFileRename,
                 onDeleteFile = onSingleFileDelete,
-                onFetchOnlineMetadata = onFileClick,
-                onFixMetadata = onFileClick,
+                onFetchOnlineMetadata = onSingleFileOnlineMetadata,
+                onFixMetadata = onSingleFileFixMetadata,
                 bottomPadding = bottomPadding,
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope
@@ -728,6 +859,14 @@ private fun DirectoryDialogsAndSheets(
     onShowSingleFileRenameDialogChange: (Boolean) -> Unit,
     showSingleFileDeleteDialog: Boolean,
     onShowSingleFileDeleteDialogChange: (Boolean) -> Unit,
+    showSingleFileOnlineMetadataDialog: Boolean,
+    onShowSingleFileOnlineMetadataDialogChange: (Boolean) -> Unit,
+    showSingleFileFixMetadataDialog: Boolean,
+    onShowSingleFileFixMetadataDialogChange: (Boolean) -> Unit,
+    onConfirmSingleFileRename: (String) -> Unit,
+    onConfirmSingleFileDelete: () -> Unit,
+    onConfirmSingleFileOnlineMetadata: (OnlineMetadataOptions) -> Unit,
+    onConfirmSingleFileFixMetadata: (FixMetadataOptions) -> Unit,
     currentSingleFile: AudioFile?,
     selectedFilesCount: Int
 ) {
@@ -814,7 +953,7 @@ private fun DirectoryDialogsAndSheets(
         SingleFileRenameDialog(
             audioFile = currentSingleFile,
             onDismiss = { onShowSingleFileRenameDialogChange(false) },
-            onConfirm = { _ -> }
+            onConfirm = onConfirmSingleFileRename
         )
     }
 
@@ -824,7 +963,12 @@ private fun DirectoryDialogsAndSheets(
             title = { Text(stringResource(R.string.dialog_confirm_delete)) },
             text = { Text(stringResource(R.string.dialog_confirm_delete_single_file_message, currentSingleFile.name)) },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { onShowSingleFileDeleteDialogChange(false) }) {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        onShowSingleFileDeleteDialogChange(false)
+                        onConfirmSingleFileDelete()
+                    }
+                ) {
                     Text(stringResource(R.string.dialog_confirm), color = androidx.compose.material3.MaterialTheme.colorScheme.error)
                 }
             },
@@ -833,6 +977,22 @@ private fun DirectoryDialogsAndSheets(
                     Text(stringResource(R.string.dialog_cancel))
                 }
             }
+        )
+    }
+
+    if (showSingleFileOnlineMetadataDialog && currentSingleFile != null) {
+        BatchOnlineMetadataDialog(
+            targetFilesCount = 1,
+            onDismiss = { onShowSingleFileOnlineMetadataDialogChange(false) },
+            onConfirm = onConfirmSingleFileOnlineMetadata
+        )
+    }
+
+    if (showSingleFileFixMetadataDialog && currentSingleFile != null) {
+        BatchFixMetadataDialog(
+            targetFilesCount = 1,
+            onDismiss = { onShowSingleFileFixMetadataDialogChange(false) },
+            onConfirm = onConfirmSingleFileFixMetadata
         )
     }
 }

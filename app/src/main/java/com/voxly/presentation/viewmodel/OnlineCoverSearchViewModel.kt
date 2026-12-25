@@ -153,7 +153,6 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
     }
 
     companion object {
-        private const val IMMEDIATE_DISPLAY_COUNT = 5  // 前5个结果立即显示，不排序
         private const val BATCH_UPDATE_INTERVAL_MS = 200L  // 批量更新间隔 200ms
     }
 
@@ -191,31 +190,18 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
                                 Timber.d(TAG, "Received result from ${result.source}: ${result.recording.title}")
                                 totalReceivedCount++
 
-                                // 策略：前5个结果立即增量显示（不排序），后续结果批量排序
-                                if (totalReceivedCount <= IMMEDIATE_DISPLAY_COUNT) {
-                                    // 立即显示，不排序
-                                    _searchProgressState.update { state ->
-                                        val mergedResults = mergeRecordingIntoList(state.results, result.recording)
-                                        state.copy(
-                                            results = mergedResults,
-                                            hasAnyResults = true,
-                                            startedSources = state.startedSources + result.source
-                                        )
-                                    }
-                                } else {
-                                    // 加入缓冲列表，批量处理
-                                    pendingRecordings.add(result.recording)
-                                    _searchProgressState.update { state ->
-                                        state.copy(startedSources = state.startedSources + result.source)
-                                    }
-                                    
-                                    // 检查是否需要批量更新（每200ms或缓冲满10个）
-                                    val currentTime = System.currentTimeMillis()
-                                    if (currentTime - lastUpdateTime >= BATCH_UPDATE_INTERVAL_MS || pendingRecordings.size >= 10) {
-                                        processPendingRecordings(pendingRecordings, title, artist, coverPriority)
-                                        pendingRecordings.clear()
-                                        lastUpdateTime = currentTime
-                                    }
+                                // 所有结果均经统一排序后批量展示，避免先到结果顺序抖动
+                                pendingRecordings.add(result.recording)
+                                _searchProgressState.update { state ->
+                                    state.copy(startedSources = state.startedSources + result.source)
+                                }
+
+                                // 检查是否需要批量更新（每200ms或缓冲满10个）
+                                val currentTime = System.currentTimeMillis()
+                                if (currentTime - lastUpdateTime >= BATCH_UPDATE_INTERVAL_MS || pendingRecordings.size >= 10) {
+                                    processPendingRecordings(pendingRecordings, title, artist, coverPriority)
+                                    pendingRecordings.clear()
+                                    lastUpdateTime = currentTime
                                 }
                             }
                             
@@ -285,17 +271,12 @@ class OnlineCoverSearchViewModel @AssistedInject constructor(
                 mergedResults = mergeRecordingIntoList(mergedResults, recording)
             }
             
-            // 批量排序（只针对超过5个的部分进行完整排序）
-            val sortedResults = if (mergedResults.size > IMMEDIATE_DISPLAY_COUNT) {
-                OnlineSearchSorter.sortRecordings(
-                    recordings = mergedResults,
-                    title = title,
-                    artist = artist,
-                    sourcePriority = coverPriority
-                )
-            } else {
-                mergedResults
-            }
+            val sortedResults = OnlineSearchSorter.sortRecordings(
+                recordings = mergedResults,
+                title = title,
+                artist = artist,
+                sourcePriority = coverPriority
+            )
             
             state.copy(
                 results = sortedResults,

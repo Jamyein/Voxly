@@ -264,18 +264,18 @@ object VoxlyStyles {
     }
 
     /**
-     * Floating bottom-bar capsule container (FloatingToolbarNavigationBar).
-     * Surface → styleable: background + shape + clip are owned by the Style layer. **No
-     * border**: the very light **ambient-only** elevation (a platform `Modifier.shadow` on the
-     * caller — elevation shadows are behavior, not pure visuals) carries the edge. `tonalElevation`
-     * is dropped — surfaceContainerHigh already encodes the elevated-container role.
+     * Floating bottom-bar neutral capsule (FloatingToolbarNavigationBar).
+     * Surface → styleable: shape + clip are owned by the Style layer. The fill is the
+     * elevated neutral container role (`surfaceContainerHigh`), solid and flat — no
+     * translucency, gradient or blur — applied by the component from the live
+     * `MaterialTheme.colorScheme` (rather than this Style bridge) so an asynchronously-resolved
+     * dynamic-color setting can never leave the shell on a stale palette while the `primary`
+     * chip already uses the new one. Elevation is the caller's light **ambient-only**
+     * `Modifier.shadow` (elevation shadows are behavior, not pure visuals).
      */
     val floatingToolbarBarStyle: Style = Style {
         shape(ExpressiveShapes.Circle)
         clip()
-        // Translucent surface + the draw-phase top highlight in the bar read as light glass;
-        // a real backdrop blur would cost a blur pass per frame, so we skip it here.
-        background(materialColorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
     }
 
     /**
@@ -286,10 +286,9 @@ object VoxlyStyles {
      */
     val floatingNavBarItemStyle: Style = Style {
         shape(ExpressiveShapes.ExtraLarge)
-        contentPadding(horizontal = 16.dp, vertical = 4.dp)
         pressed {
             animate(spec = voxlyMotion.fastSpatialSpec()) {
-                scale(0.98f)
+                scale(0.97f)
             }
         }
     }

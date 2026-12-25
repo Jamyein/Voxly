@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voxly.R
+import com.voxly.domain.model.CacheChangeKeys
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyScaffold
 import com.voxly.presentation.components.VoxlyTopAppBar
@@ -93,15 +94,19 @@ fun ArtistDetailScreen(
         files.filter { it.metadata.album.isNullOrBlank() }
     }
 
-    // 专辑按年份排序（最新的在前）
+    // 专辑按年份排序（最新的在前）。分组身份与专辑列表一致：专辑名 + 专辑艺术家。
     val albumsSorted = remember(files, albumYears) {
         files.filter { !it.metadata.album.isNullOrBlank() }
-            .groupBy { it.metadata.album!! }
-            .map { (albumName, albumFiles) ->
-                val yearStr = albumYears[albumName]
+            .groupBy { CacheChangeKeys.extractAlbumKey(it) }
+            .map { (key, albumFiles) ->
+                val first = albumFiles.first()
+                val yearStr = albumYears[key]
                 val year = yearStr?.let { extractYear(it) }
                 AlbumInfo(
-                    name = albumName,
+                    key = key,
+                    name = first.metadata.album?.trim().orEmpty(),
+                    albumArtist = first.metadata.albumArtist?.trim()
+                        ?.takeIf { it.isNotBlank() },
                     files = albumFiles,
                     year = year
                 )
@@ -258,19 +263,24 @@ fun ArtistDetailScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp)
                                 ) { page ->
                                     val albumInfo = albumsSorted[page]
-                                    val albumArtPath = albumCovers[albumInfo.name]
+                                    val albumArtPath = albumCovers[albumInfo.key]
                                     val albumId = albumInfo.files.firstOrNull {
                                         it.coverAlbumId != null
                                     }?.coverAlbumId
 
                                     AlbumCard(
                                         albumName = albumInfo.name,
-                                        albumArtist = artistName,
+                                        albumArtist = albumInfo.albumArtist ?: artistName,
                                         trackCount = albumInfo.files.size,
                                         albumYear = albumInfo.year,
                                         albumArtPath = albumArtPath,
                                         albumId = albumId,
-                                        onClick = { onNavigateToAlbumDetail(albumInfo.name, null) },
+                                        onClick = {
+                                            onNavigateToAlbumDetail(
+                                                albumInfo.name,
+                                                albumInfo.albumArtist
+                                            )
+                                        },
                                         modifier = Modifier
                                             .width(186.dp)
                                             .height(205.dp)
@@ -290,19 +300,24 @@ fun ArtistDetailScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp)
                                 ) { page ->
                                     val albumInfo = albumsSorted[page]
-                                    val albumArtPath = albumCovers[albumInfo.name]
+                                    val albumArtPath = albumCovers[albumInfo.key]
                                     val albumId = albumInfo.files.firstOrNull {
                                         it.coverAlbumId != null
                                     }?.coverAlbumId
 
                                     AlbumCard(
                                         albumName = albumInfo.name,
-                                        albumArtist = artistName,
+                                        albumArtist = albumInfo.albumArtist ?: artistName,
                                         trackCount = albumInfo.files.size,
                                         albumYear = albumInfo.year,
                                         albumArtPath = albumArtPath,
                                         albumId = albumId,
-                                        onClick = { onNavigateToAlbumDetail(albumInfo.name, null) },
+                                        onClick = {
+                                            onNavigateToAlbumDetail(
+                                                albumInfo.name,
+                                                albumInfo.albumArtist
+                                            )
+                                        },
                                         modifier = Modifier
                                             .width(186.dp)
                                             .height(205.dp)
@@ -367,7 +382,10 @@ fun ArtistDetailScreen(
  * 专辑信息数据类
  */
 private data class AlbumInfo(
+    /** Album identity key — matches [CacheChangeKeys.extractAlbumKey]. */
+    val key: String,
     val name: String,
+    val albumArtist: String?,
     val files: List<com.voxly.domain.model.AudioFile>,
     val year: Int?
 )

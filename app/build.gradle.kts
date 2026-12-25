@@ -60,8 +60,8 @@ android {
         minSdk = 30
         //noinspection OldTargetApi
         targetSdk = 37
-        versionCode = 68
-        versionName = "1.7.22-a2"
+        versionCode = 76
+        versionName = "1.8.0-beta1"
 
         @Suppress("DEPRECATION")
         resourceConfigurations += listOf("en", "zh-rCN")
@@ -214,12 +214,12 @@ androidComponents {
 
 dependencies {
     // Core Android
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.core:core-splashscreen:1.2.0")
     // SAF tree traversal (DocumentFile) — used by SAF scanner / SafTreeWatcher
     implementation("androidx.documentfile:documentfile:1.1.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
-    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
 
     // Compose BOM (用于其他 Compose 依赖)
     implementation(platform("androidx.compose:compose-bom-beta:2026.12.00"))
@@ -333,6 +333,8 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("io.mockk:mockk:1.14.13")
     testImplementation("app.cash.turbine:turbine:1.2.1")
+    // SearchTextNormalizer uses platform android.icu; plain JVM tests only see stubs.
+    testImplementation("org.robolectric:robolectric:4.18.1")
 
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")

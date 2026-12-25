@@ -52,6 +52,9 @@ import androidx.graphics.shapes.toPath
 /** 源端多边形：M3 Expressive 的 Cookie9Sided（normalized 单位空间）。 */
 private val CookiePolygon = MaterialShapes.Cookie9Sided
 
+/** 艺术家头像形状：M3 Expressive 的 Sunny（与列表/详情端的 `clip` 完全同源）。 */
+private val AvatarPolygon = MaterialShapes.Sunny
+
 /**
  * 目标端多边形：4 顶点**轴对齐**圆角方形。注意不能用 `RoundedPolygon(numVertices = 4, ...)` ——
  * 那会生成顶点在 0°/90°/180°/270° 的菱形（对角在轴向），显示为旋转 45° 的方块；轴对齐矩形
@@ -73,6 +76,12 @@ private val RoundedSquarePolygon = RoundedPolygon.rectangle(
 val LocalCoverRowMorphClip = compositionLocalOf<OverlayClip?> { null }
 val LocalCoverEditorMorphClip = compositionLocalOf<OverlayClip?> { null }
 val LocalCoverCornerMorphClip = compositionLocalOf<OverlayClip?> { null }
+
+/**
+ * 艺术家头像（Sunny 形状）的 overlay 裁剪。两端形状相同，只需随动画 bounds 缩放，
+ * 没有 progress 概念——但 overlay 里可能叠着未裁剪的过渡桥图片/占位层，缺了它会飞成方形。
+ */
+val LocalCoverAvatarMorphClip = compositionLocalOf<OverlayClip?> { null }
 
 /**
  * 封面形状渐变的稳态终点 —— 圆角方形（编辑器详情封面、占位等无过渡场景使用）。
@@ -131,14 +140,53 @@ fun rememberCoverMorphOverlayClip(
         label = "coverMorphOverlayClip",
     ) { progress, bounds, _, path ->
         morph.toPath(progress, path)
-        scaleMatrix.setScale(bounds.width, bounds.height)
-        path.transform(scaleMatrix)
-        path.computeBounds(boundsRect, true)
-        path.offset(
-            bounds.left + (bounds.width - boundsRect.width()) / 2f - boundsRect.left,
-            bounds.top + (bounds.height - boundsRect.height()) / 2f - boundsRect.top,
-        )
+        fitPathToBounds(path, bounds, scaleMatrix, boundsRect)
     }
+}
+
+/**
+ * 固定形状的 overlay 裁剪（两端同一形状，无需进度）：每帧按当前动画 bounds 缩放到位。
+ * 用于艺术家头像这类"形状不变、尺寸变化"的共享元素——overlay 里的内容并不一定自带裁剪。
+ */
+@Composable
+fun rememberAvatarOverlayClip(): OverlayClip {
+    LocalCoverAvatarMorphClip.current?.let { return it }
+    // 同一个多边形做 Morph，复用上面的归一化 → bounds 映射。
+    val morph = remember { Morph(AvatarPolygon, AvatarPolygon) }
+    val scaleMatrix = remember { android.graphics.Matrix() }
+    val boundsRect = remember { android.graphics.RectF() }
+    val androidPath = remember { android.graphics.Path() }
+    val composePath = remember(androidPath) { androidPath.asComposePath() }
+    return remember(morph, androidPath, composePath) {
+        object : OverlayClip {
+            override fun getClipPath(
+                sharedContentState: SharedContentState,
+                bounds: Rect,
+                layoutDirection: LayoutDirection,
+                density: Density,
+            ): Path {
+                morph.toPath(0f, androidPath)
+                fitPathToBounds(androidPath, bounds, scaleMatrix, boundsRect)
+                return composePath
+            }
+        }
+    }
+}
+
+/** 把归一化（0..1）多边形路径缩放并居中到 overlay 的 [bounds]。 */
+private fun fitPathToBounds(
+    path: android.graphics.Path,
+    bounds: Rect,
+    scaleMatrix: android.graphics.Matrix,
+    boundsRect: android.graphics.RectF,
+) {
+    scaleMatrix.setScale(bounds.width, bounds.height)
+    path.transform(scaleMatrix)
+    path.computeBounds(boundsRect, true)
+    path.offset(
+        bounds.left + (bounds.width - boundsRect.width()) / 2f - boundsRect.left,
+        bounds.top + (bounds.height - boundsRect.height()) / 2f - boundsRect.top,
+    )
 }
 
 /**

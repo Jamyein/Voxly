@@ -10,8 +10,10 @@ import androidx.compose.animation.core.ArcMode
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -133,6 +135,49 @@ internal fun <T> rememberPageSpatialSpec(): FiniteAnimationSpec<T> {
 }
 
 /**
+ * Stiffness of the Expressive scheme's default / fast spatial springs. Kept for pacing parity
+ * when those springs are rebuilt as critically damped below.
+ */
+private const val AnchoredSettleStiffness = 380f
+private const val AnchoredMorphStiffness = 800f
+
+/**
+ * Critically-damped counterpart of the Expressive spatial tokens for anchored indicators — the
+ * floating nav indicator sliding between slots and the shape morph it plays while held.
+ *
+ * The scheme's spatial tokens are deliberately under-damped (default 0.8, fast 0.6). That suits
+ * free hero movement, but an indicator anchored to a slot must land exactly on it: any overshoot
+ * reads as a left-right wobble that carries no meaning. Rebuilding the spring at the same
+ * stiffness with [Spring.DampingRatioNoBouncy] keeps the tempo and removes the rebound. Reduced
+ * motion (or an explicit [InstantMotionScheme]) collapses both to a single frame, the same policy
+ * as every other token.
+ */
+@Composable
+internal fun <T> rememberAnchoredSettleSpec(): FiniteAnimationSpec<T> =
+    rememberAnchoredSpatialSpec(AnchoredSettleStiffness)
+
+/** Fast-tier counterpart of [rememberAnchoredSettleSpec], for the held-indicator shape morph. */
+@Composable
+internal fun <T> rememberAnchoredMorphSpec(): FiniteAnimationSpec<T> =
+    rememberAnchoredSpatialSpec(AnchoredMorphStiffness)
+
+@Composable
+private fun <T> rememberAnchoredSpatialSpec(stiffness: Float): FiniteAnimationSpec<T> {
+    val scheme = MaterialTheme.motionScheme
+    val reducedMotion = LocalReducedMotion.current
+    return remember(scheme, reducedMotion, stiffness) {
+        if (reducedMotion || scheme === InstantMotionScheme) {
+            tween<T>(durationMillis = 0)
+        } else {
+            spring<T>(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = stiffness,
+            )
+        }
+    }
+}
+
+/**
  * Page-transition taxonomy: the [MotionScheme] token pair each route consumes. Spatial tokens
  * own movement, effects tokens own opacity; the four tiers keep the same mapping everywhere.
  */
@@ -216,19 +261,19 @@ object ExpressiveAnimations {
                     )
                 }
 
+                // Shared-element pages: fade only so forward/back button transitions match the
+                // predictive fade preview and page scale never stacks with shared bounds motion.
                 PageTransitionType.FastSpatial -> {
-                    val spatial = scheme.fastSpatialSpec<Float>()
                     val effects = scheme.fastEffectsSpec<Float>()
-                    val enter = scaleFadeEnter(0.95f, spatial, effects)
-                    val exit = scaleFadeExit(0.95f, spatial, effects)
+                    val enter = fadeIn(animationSpec = effects)
+                    val exit = fadeOut(animationSpec = effects)
                     PageTransitions(enter, exit, enter, exit, predictive)
                 }
 
                 PageTransitionType.SlowSpatial -> {
-                    val spatial = scheme.slowSpatialSpec<Float>()
                     val effects = scheme.slowEffectsSpec<Float>()
-                    val enter = scaleFadeEnter(0.92f, spatial, effects)
-                    val exit = scaleFadeExit(0.92f, spatial, effects)
+                    val enter = fadeIn(animationSpec = effects)
+                    val exit = fadeOut(animationSpec = effects)
                     PageTransitions(enter, exit, enter, exit, predictive)
                 }
             }
@@ -252,20 +297,6 @@ object ExpressiveAnimations {
         animationSpec = spatial,
         targetOffsetX = { offsetPx },
     ) + fadeOut(animationSpec = effects)
-
-    private fun scaleFadeEnter(
-        initialScale: Float,
-        spatial: FiniteAnimationSpec<Float>,
-        effects: FiniteAnimationSpec<Float>,
-    ): EnterTransition = scaleIn(initialScale = initialScale, animationSpec = spatial) +
-        fadeIn(animationSpec = effects)
-
-    private fun scaleFadeExit(
-        targetScale: Float,
-        spatial: FiniteAnimationSpec<Float>,
-        effects: FiniteAnimationSpec<Float>,
-    ): ExitTransition = scaleOut(targetScale = targetScale, animationSpec = spatial) +
-        fadeOut(animationSpec = effects)
 
     // =====================================================================================
     // In-screen transitions
@@ -431,42 +462,9 @@ fun rememberSharedElementBoundsTransform(): BoundsTransform {
 }
 
 /**
- * Bounds transform for small text shared elements. Uses the scheme's default spatial token while retaining
- * `scaleToBounds` at the call site so glyphs never reflow mid-morph.
- */
-@Composable
-fun rememberSharedElementTextBoundsTransform(): BoundsTransform {
-    val spec = rememberPageSpatialSpec<Rect>()
-    return remember(spec) { BoundsTransform { _, _ -> spec } }
-}
-
-/**
- * Bounds transform for the hero title morph: an arc below the straight line over 400ms, per
- * the shared-element customization guidance. The arc gives the headline a pleasant "dip" as
- * it travels between list and detail, matching the app's expressive personality.
- */
-@Composable
-fun rememberSharedElementTitleBoundsTransform(): BoundsTransform {
-    val reducedMotion = LocalReducedMotion.current
-    return remember(reducedMotion) {
-        if (reducedMotion) {
-            BoundsTransform { _, _ -> tween(durationMillis = 0) }
-        } else {
-            BoundsTransform { initialBounds, targetBounds ->
-                keyframes {
-                    durationMillis = 400
-                    initialBounds at 0 using ArcMode.ArcBelow using FastOutSlowInEasing
-                    targetBounds at 400
-                }
-            }
-        }
-    }
-}
-
-/**
- * Rotation for an expand/collapse chevron (0° collapsed → 180° expanded), driven by the
- * scheme's default effects spring. Centralizes three duplicated inline animations; under
- * reduced motion the InstantMotionScheme spec (tween(0)) snaps it instantly.
+ * Rotation for an expand/collapse chevron (0 to 180 degrees), driven by the scheme's
+ * default effects spring. Centralizes three duplicated inline animations; under reduced
+ * motion the InstantMotionScheme spec (tween(0)) snaps it instantly.
  */
 @Composable
 fun rememberChevronRotation(expanded: Boolean, label: String = "chevronRotation"): Float {

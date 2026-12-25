@@ -37,18 +37,23 @@ object CacheChangeKeys {
      */
     const val UNKNOWN_ALBUM_KEY = "unknown"
 
-    fun extractAlbumKey(file: AudioFile): String? {
-        val effectiveAlbumId = file.mediaStoreAlbumId?.takeIf { it > 0 }
-        val effectiveAlbumName = file.metadata.album?.takeIf { it.isNotBlank() }
-        val effectiveAlbumArtist = file.metadata.albumArtist?.takeIf { it.isNotBlank() }
-            ?: file.metadata.artist?.takeIf { it.isNotBlank() }
-
-        return when {
-            effectiveAlbumName == null -> UNKNOWN_ALBUM_KEY
-            effectiveAlbumId != null -> "id:$effectiveAlbumId"
-            else -> "str:$effectiveAlbumName|${effectiveAlbumArtist.orEmpty()}"
-        }
+    /**
+     * Album identity key: the album name together with the album-artist tag.
+     *
+     * The MediaStore album id is deliberately not part of the key — it can be
+     * shared by same-name albums with different album artists, which merged
+     * them into one row. Album artist is taken as tagged, with no fallback to
+     * the track artist: a fallback would split an untagged compilation into one
+     * "album" per track artist, while a blank tag groups by album name alone.
+     */
+    fun albumKey(albumName: String?, albumArtist: String?): String {
+        val name = albumName?.trim().orEmpty()
+        if (name.isEmpty()) return UNKNOWN_ALBUM_KEY
+        return "str:$name|${albumArtist?.trim().orEmpty()}"
     }
+
+    fun extractAlbumKey(file: AudioFile): String =
+        albumKey(file.metadata.album, file.metadata.albumArtist)
 
     fun extractArtistKey(file: AudioFile): String? {
         val effectiveArtistId = file.mediaStoreArtistId?.takeIf { it > 0 }

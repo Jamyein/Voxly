@@ -1,6 +1,7 @@
 package com.voxly.domain.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class CacheChangeKeysTest {
@@ -86,17 +87,37 @@ class CacheChangeKeysTest {
     }
 
     @Test
-    fun `album with MediaStore id groups by id`() {
-        val file = audioFile(artist = "A", album = "Album", albumId = 42L)
+    fun `album with MediaStore id still groups by name and album artist`() {
+        val file = audioFile(artist = "A", album = "Album", albumArtist = "AA", albumId = 42L)
 
-        assertEquals("id:42", CacheChangeKeys.extractAlbumKey(file))
+        assertEquals("str:Album|AA", CacheChangeKeys.extractAlbumKey(file))
     }
 
     @Test
-    fun `album without MediaStore id groups by name and effective album artist`() {
+    fun `same album name with different album artists yields different keys`() {
+        // MediaStore shares one album id between same-name albums here; the id
+        // must not be able to merge them back together.
+        val first = audioFile(artist = "A", album = "Album", albumArtist = "A", albumId = 42L)
+        val second = audioFile(artist = "B", album = "Album", albumArtist = "B", albumId = 42L)
+
+        assertNotEquals(
+            CacheChangeKeys.extractAlbumKey(first),
+            CacheChangeKeys.extractAlbumKey(second)
+        )
+    }
+
+    @Test
+    fun `blank album artist groups by album name alone with no artist fallback`() {
         val file = audioFile(artist = "A", album = "Album")
 
-        assertEquals("str:Album|A", CacheChangeKeys.extractAlbumKey(file))
+        assertEquals("str:Album|", CacheChangeKeys.extractAlbumKey(file))
+    }
+
+    @Test
+    fun `album name and artist are trimmed in the key`() {
+        val file = audioFile(artist = "A", album = "  Album ", albumArtist = " AA ")
+
+        assertEquals("str:Album|AA", CacheChangeKeys.extractAlbumKey(file))
     }
 
     @Test

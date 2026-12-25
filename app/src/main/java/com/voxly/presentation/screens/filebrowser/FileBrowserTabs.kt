@@ -32,26 +32,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.voxly.R
+import com.voxly.core.util.SortUtil
+import com.voxly.data.local.FileSortOption
 import com.voxly.domain.model.AudioFile
 import com.voxly.presentation.components.LibraryRefreshBox
+import com.voxly.presentation.components.indexbar.AlphabetIndex
+import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
+import com.voxly.presentation.components.indexbar.LazyVerticalGridAlphabetIndexBar
 import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
-
-internal fun getLeadingCharacter(text: String): String {
-    val firstChar = text.trimStart().firstOrNull() ?: return "#"
-    return when {
-        firstChar.isDigit() -> "#"
-        firstChar in 'a'..'z' -> firstChar.uppercaseChar().toString()
-        firstChar in 'A'..'Z' -> firstChar.toString()
-        else -> firstChar.toString()
-    }
-}
 
 @Composable
 internal fun AllAudiosTabContent(
     audios: List<AudioFile>,
     selectedFilesState: State<Set<String>>,
+    sortOption: FileSortOption,
     onFileClick: (AudioFile) -> Unit,
     onFileLongClick: (AudioFile) -> Unit,
     isRefreshing: Boolean,
@@ -63,6 +59,20 @@ internal fun AllAudiosTabContent(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val lazyGridState = listState ?: rememberLazyGridState()
+    // The A–Z bar only makes sense for the two name sorts; numeric sorts keep the slider.
+    val isNameSort = sortOption == FileSortOption.NAME_ASC || sortOption == FileSortOption.NAME_DESC
+    val alphabetIndex = remember(audios, sortOption) {
+        if (isNameSort) {
+            AlphabetIndex.build(
+                items = audios,
+                descending = sortOption == FileSortOption.NAME_DESC
+            ) { audio ->
+                SortUtil.indexLabel(audio.metadata.getDisplayTitle(audio.name))
+            }
+        } else {
+            AlphabetIndex.Empty
+        }
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         LibraryRefreshBox(
             isRefreshing = isRefreshing,
@@ -87,7 +97,7 @@ internal fun AllAudiosTabContent(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 12.dp,
-                        end = 12.dp,
+                        end = if (isNameSort) 12.dp + AlphabetIndexBarWidth else 12.dp,
                         top = 8.dp,
                         bottom = 8.dp + navBarsBottomInset()
                     ),
@@ -122,18 +132,21 @@ internal fun AllAudiosTabContent(
         }
         
         if (audios.isNotEmpty()) {
-            LazyVerticalGridScrollbar(
-                state = lazyGridState,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp),
-                showBubble = true,
-                bubbleFormatter = { index ->
-                    audios.getOrNull(index)?.let { audio ->
-                        getLeadingCharacter(audio.metadata.getDisplayTitle(audio.name))
-                    } ?: "#"
-                }
-            )
+            if (isNameSort) {
+                LazyVerticalGridAlphabetIndexBar(
+                    state = lazyGridState,
+                    index = alphabetIndex,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            } else {
+                LazyVerticalGridScrollbar(
+                    state = lazyGridState,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 4.dp),
+                    showBubble = true
+                )
+            }
         }
     }
 }

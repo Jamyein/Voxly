@@ -15,8 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.voxly.R
+import com.voxly.core.util.SortUtil
+import com.voxly.data.local.DirFileSortOption
 import com.voxly.data.local.FileSortOption
 import com.voxly.domain.model.AudioFile
+import com.voxly.presentation.components.indexbar.AlphabetIndex
+import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
+import com.voxly.presentation.components.indexbar.LazyColumnAlphabetIndexBar
 import com.voxly.presentation.components.scrollbar.LazyColumnScrollbar
 import com.voxly.presentation.components.AudioFileStandardRow
 import com.voxly.presentation.components.LazyListCoverPreloader
@@ -112,6 +117,7 @@ internal fun AudioFileList(
     onFetchOnlineMetadata: (AudioFile) -> Unit,
     onFixMetadata: (AudioFile) -> Unit,
     bottomPadding: Dp = 0.dp,
+    contentEndPadding: Dp = 8.dp,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -122,7 +128,7 @@ internal fun AudioFileList(
         state = listState,
         contentPadding = PaddingValues(
             start = 8.dp,
-            end = 8.dp,
+            end = contentEndPadding,
             top = 4.dp,
             bottom = 4.dp + bottomPadding
         )
@@ -166,8 +172,8 @@ internal fun AudioFileListWithIndexer(
     files: List<AudioFile>,
     listState: LazyListState,
     selectedFilesState: State<Set<String>>,
+    sortOption: DirFileSortOption,
     modifier: Modifier = Modifier,
-    showIndexer: Boolean = true,
     onFileClick: (AudioFile) -> Unit,
     onFileLongClick: (AudioFile) -> Unit,
     onEditFileMetadata: (AudioFile) -> Unit,
@@ -179,12 +185,27 @@ internal fun AudioFileListWithIndexer(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
+    val isNameSort = sortOption == DirFileSortOption.NAME_ASC || sortOption == DirFileSortOption.NAME_DESC
+    val alphabetIndex = remember(files, sortOption) {
+        if (isNameSort) {
+            AlphabetIndex.build(
+                items = files,
+                descending = sortOption == DirFileSortOption.NAME_DESC
+            ) { audio ->
+                SortUtil.indexLabel(audio.metadata.getDisplayTitle(audio.name))
+            }
+        } else {
+            AlphabetIndex.Empty
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         AudioFileList(
             files = files,
             listState = listState,
             selectedFilesState = selectedFilesState,
             modifier = modifier,
+            contentEndPadding = if (isNameSort) 8.dp + AlphabetIndexBarWidth else 8.dp,
             onFileClick = onFileClick,
             onFileLongClick = onFileLongClick,
             onEditFileMetadata = onEditFileMetadata,
@@ -202,18 +223,21 @@ internal fun AudioFileListWithIndexer(
             covers = remember(files) { files.map { it.path to it.coverAlbumId } }
         )
 
-        if (showIndexer) {
-            LazyColumnScrollbar(
-                state = listState,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp),
-                bubbleFormatter = { index ->
-                    files.getOrNull(index)?.let { audio ->
-                        getLeadingCharacter(audio.metadata.getDisplayTitle(audio.name))
-                    } ?: "#"
-                }
-            )
+        if (files.isNotEmpty()) {
+            if (isNameSort) {
+                LazyColumnAlphabetIndexBar(
+                    state = listState,
+                    index = alphabetIndex,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            } else {
+                LazyColumnScrollbar(
+                    state = listState,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 4.dp)
+                )
+            }
         }
     }
 }

@@ -69,7 +69,8 @@ class LibraryBatchViewModel @Inject constructor(
         items: List<String>,
         operation: suspend (String) -> Result<Unit>,
         itemName: (String) -> String = { it },
-        requiresRefresh: Boolean = false
+        requiresRefresh: Boolean = false,
+        onComplete: (BatchResult) -> Unit = {}
     ): Job {
         Timber.tag("Voxly").i("LibraryBatchViewModel batch started: itemCount=${items.size}")
         batchJob?.cancel()
@@ -82,6 +83,9 @@ class LibraryBatchViewModel @Inject constructor(
                     itemName = itemName
                 ).collect { result ->
                     _batchResult.update { result }
+                    if (result.status == BatchStatus.COMPLETED) {
+                        onComplete(result)
+                    }
                 }
             } catch (e: CancellationException) {
                 Timber.tag(TAG).d("Batch operation cancelled")
@@ -105,10 +109,12 @@ class LibraryBatchViewModel @Inject constructor(
      */
     fun batchFetchOnlineMetadata(
         filePaths: List<String>,
-        options: com.voxly.presentation.screens.filebrowser.OnlineMetadataOptions
+        options: com.voxly.presentation.screens.filebrowser.OnlineMetadataOptions,
+        onComplete: (BatchResult) -> Unit = {}
     ) {
         executeBatch(
             items = filePaths,
+            onComplete = onComplete,
             operation = { filePath ->
                 val currentMetadata = audioRepository.readMetadata(filePath).getOrNull()
                     ?: return@executeBatch Result.failure(Exception("Failed to read metadata"))
@@ -229,10 +235,12 @@ class LibraryBatchViewModel @Inject constructor(
      */
     fun batchFixMetadata(
         filePaths: List<String>,
-        options: com.voxly.presentation.screens.filebrowser.FixMetadataOptions
+        options: com.voxly.presentation.screens.filebrowser.FixMetadataOptions,
+        onComplete: (BatchResult) -> Unit = {}
     ) {
         executeBatch(
             items = filePaths,
+            onComplete = onComplete,
             operation = { filePath ->
                 val metadataResult = audioRepository.readMetadata(filePath)
                 if (metadataResult.isFailure) {
