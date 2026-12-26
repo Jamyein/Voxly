@@ -1203,44 +1203,6 @@ class AlbumArtistAggregator @Inject constructor(
     // updateArtistsFromFiles was removed — all call sites use buildArtistsFromFiles instead.
 
     /**
-     * Lightweight equality check for album lists to avoid unnecessary emissions.
-     */
-    private fun areAlbumListsEqual(a: List<AlbumGroup>, b: List<AlbumGroup>): Boolean {
-        if (a.size != b.size) return false
-        for (i in a.indices) {
-            val ai = a[i]
-            val bi = b[i]
-            if (ai.name != bi.name ||
-                ai.albumArtist != bi.albumArtist ||
-                ai.files.size != bi.files.size ||
-                ai.coverPath != bi.coverPath ||
-                ai.year != bi.year
-            ) {
-                return false
-            }
-        }
-        return true
-    }
-
-    /**
-     * Lightweight equality check for artist lists to avoid unnecessary emissions.
-     */
-    private fun areArtistListsEqual(a: List<ArtistGroup>, b: List<ArtistGroup>): Boolean {
-        if (a.size != b.size) return false
-        for (i in a.indices) {
-            val ai = a[i]
-            val bi = b[i]
-            if (ai.name != bi.name ||
-                ai.files.size != bi.files.size ||
-                ai.coverPath != bi.coverPath
-            ) {
-                return false
-            }
-        }
-        return true
-    }
-
-    /**
      * Split artist string by separators.
      */
     private fun splitArtist(artist: String, separators: Set<String>): List<String> {
@@ -1276,4 +1238,60 @@ class AlbumArtistAggregator @Inject constructor(
         artistNameCache.putAll(artistNames)
         return artistNames[artistId] ?: artistKey
     }
+}
+
+/**
+ * Equality checks used to suppress redundant aggregate-list emissions.
+ *
+ * Group identity fields alone are not enough: editing only a track number,
+ * disc number, title, or ordering leaves album/artist identity, file count,
+ * cover, and year unchanged, yet every screen consuming [AlbumGroup.files] /
+ * [ArtistGroup.files] must observe the edit. Files from the hot cache are
+ * reused across rebuilds, so the reference fast path keeps the common case
+ * cheap while falling back to structural equality for edited copies.
+ */
+internal fun areAlbumListsEqual(a: List<AlbumGroup>, b: List<AlbumGroup>): Boolean {
+    if (a.size != b.size) return false
+    for (i in a.indices) {
+        val ai = a[i]
+        val bi = b[i]
+        if (ai.name != bi.name ||
+            ai.albumArtist != bi.albumArtist ||
+            ai.coverPath != bi.coverPath ||
+            ai.year != bi.year ||
+            !areFilesEqual(ai.files, bi.files)
+        ) {
+            return false
+        }
+    }
+    return true
+}
+
+/** See [areAlbumListsEqual]. */
+internal fun areArtistListsEqual(a: List<ArtistGroup>, b: List<ArtistGroup>): Boolean {
+    if (a.size != b.size) return false
+    for (i in a.indices) {
+        val ai = a[i]
+        val bi = b[i]
+        if (ai.name != bi.name ||
+            ai.coverPath != bi.coverPath ||
+            ai.albums != bi.albums ||
+            !areFilesEqual(ai.files, bi.files)
+        ) {
+            return false
+        }
+    }
+    return true
+}
+
+private fun areFilesEqual(a: List<AudioFile>, b: List<AudioFile>): Boolean {
+    if (a.size != b.size) return false
+    for (i in a.indices) {
+        val fa = a[i]
+        val fb = b[i]
+        // Hot-cache instances are shared across rebuilds; only edited files
+        // arrive as new objects and need the structural comparison.
+        if (fa !== fb && fa != fb) return false
+    }
+    return true
 }

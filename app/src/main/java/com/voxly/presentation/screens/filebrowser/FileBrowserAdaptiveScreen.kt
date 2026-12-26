@@ -251,6 +251,7 @@ fun FileBrowserAdaptiveScreen(
             hasAudioPermission = hasAudioPermission,
             onRequestAudioPermission = { requestAudioPermission.launch(audioPermission) },
             onRefresh = { scanViewModel.refresh() },
+            onPrewarmDirectory = scanViewModel::prewarmDirectoryCovers,
             onToggleRootTab = {
                 val newTab = if (effectiveRootTab == RootTab.DIRECTORIES)
                     RootTab.ALL.name
@@ -356,6 +357,7 @@ private fun FileBrowserListPane(
     hasAudioPermission: Boolean,
     onRequestAudioPermission: () -> Unit,
     onRefresh: () -> Unit,
+    onPrewarmDirectory: (String) -> Unit = {},
     onToggleRootTab: () -> Unit,
     onNavigateToDirectory: (String, String) -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -444,6 +446,7 @@ private fun FileBrowserListPane(
                         directories = selectedDirectories,
                         directoryFiles = directoryFiles,
                         onOpenDirectory = onNavigateToDirectory,
+                        onPrewarmDirectory = onPrewarmDirectory,
                         isRefreshing = isRefreshing,
                         isInitialLoad = isInitialLoad,
                         onRefresh = {
@@ -569,4 +572,3 @@ private fun FileBrowserDetailPane(
         EmptyDetailPane()
     }
 }
-

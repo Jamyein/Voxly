@@ -58,8 +58,8 @@ import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.components.chainNestedScrollConnections
 import com.voxly.presentation.components.indexbar.AlphabetIndex
-import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
 import com.voxly.presentation.components.indexbar.LazyVerticalGridAlphabetIndexBar
+import com.voxly.presentation.components.indexbar.alphabetIndexContentPadding
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.viewmodel.ArtistViewModel
@@ -234,11 +234,11 @@ internal fun ArtistTabContent(
         } else {
             LazyVerticalGrid(
                 state = lazyGridState,
-                // 144dp minimum keeps two columns on 360dp-wide phones once the index
-                // bar's trailing strip (32dp) is reserved.
-                columns = GridCells.Adaptive(144.dp),
+                // 156dp minimum keeps two columns on 360dp-wide phones once the index
+                // bar's 20dp trailing strip owns the right edge (158dp per card).
+                columns = GridCells.Adaptive(156.dp),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = libraryContentPadding(end = 12.dp + AlphabetIndexBarWidth),
+                contentPadding = libraryContentPadding(end = alphabetIndexContentPadding()),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

@@ -12,6 +12,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.voxly.core.util.Constants
 import javax.inject.Inject
+import com.voxly.domain.model.CoverShapeSettings
+import com.voxly.domain.model.CoverShapeSlot
+import com.voxly.domain.model.CoverStyle
+import com.voxly.domain.model.CoverStylePage
+import com.voxly.domain.model.CoverStyleSettings
 import com.voxly.domain.model.DataSourceConfig
 import com.voxly.domain.model.DataSourceType
 import com.voxly.domain.model.ScanModeConstants
@@ -502,6 +507,24 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
+     * Set the cover shape of one page (MaterialShapes id, e.g. "Square" / "Cookie9Sided")
+     */
+    fun setCoverShape(slot: CoverShapeSlot, shapeId: String) {
+        viewModelScope.launch {
+            settingsDataStore.setCoverShape(slot, shapeId)
+        }
+    }
+
+    /**
+     * Set the cover style of the metadata editor page or album detail page
+     */
+    fun setCoverStyle(page: CoverStylePage, style: CoverStyle) {
+        viewModelScope.launch {
+            settingsDataStore.setCoverStyle(page, style)
+        }
+    }
+
+    /**
      * Combined UI state for the settings screen.
      * Replaces 32 individual collectAsState() calls with a single state holder.
      */
@@ -517,7 +540,9 @@ class SettingsViewModel @Inject constructor(
         settingsDataStore.replayGainTargetLoudness,
         settingsDataStore.scanMode,
         settingsDataStore.minDurationFilterEnabled,
-        settingsDataStore.lyricsTimestampFormatEnabled
+        settingsDataStore.lyricsTimestampFormatEnabled,
+        settingsDataStore.coverShapeSettings,
+        settingsDataStore.coverStyleSettings
     ) { values ->
         val metadataConfigs = (values[6] as SourceConfigurations).metadata
         SettingsUiState(
@@ -536,7 +561,9 @@ class SettingsViewModel @Inject constructor(
             replayGainTargetLoudness = values[8] as Float,
             scanMode = values[9] as String,
             minDurationFilterEnabled = values[10] as Boolean,
-            lyricsTimestampFormatEnabled = values[11] as Boolean
+            lyricsTimestampFormatEnabled = values[11] as Boolean,
+            coverShapes = values[12] as CoverShapeSettings,
+            coverStyles = values[13] as CoverStyleSettings
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STATE_FLOW_TIMEOUT_MS), SettingsUiState())
 }

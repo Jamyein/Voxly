@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -51,6 +52,7 @@ import com.voxly.data.local.AlbumSortOption
 import com.voxly.data.local.cover.CoverUriProvider
 import com.voxly.domain.model.AlbumGroup
 import com.voxly.domain.model.ArtistGroup
+import com.voxly.domain.model.CoverShapeSlot
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.components.AnimatedBottomBarContainer
 import com.voxly.presentation.components.FloatingNavDestination
@@ -68,6 +70,8 @@ import com.voxly.presentation.screens.filebrowser.DirectoryContentAdaptiveScreen
 import com.voxly.presentation.screens.filebrowser.FileBrowserAdaptiveScreen
 import com.voxly.presentation.screens.log.LogViewerScreen
 import com.voxly.presentation.screens.settings.SourceSettingsScreen
+import com.voxly.presentation.screens.settings.CoverShapeSettingsScreen
+import com.voxly.presentation.screens.settings.PersonalizationScreen
 import com.voxly.presentation.screens.metadata.LyricsPosterScreen
 import com.voxly.presentation.screens.metadata.LyricsSelectorScreen
 import com.voxly.presentation.screens.metadata.MetadataEditorScreen
@@ -75,14 +79,11 @@ import com.voxly.presentation.screens.metadata.OnlineCoverSearchScreen
 import com.voxly.presentation.screens.metadata.OnlineLyricsSearchScreen
 import com.voxly.presentation.screens.metadata.OnlineMetadataScreen
 import com.voxly.presentation.theme.ExpressiveAnimations
-import com.voxly.presentation.theme.LocalCoverAvatarMorphClip
-import com.voxly.presentation.theme.LocalCoverCornerMorphClip
-import com.voxly.presentation.theme.LocalCoverRowMorphClip
+import com.voxly.presentation.theme.CoverShapes
+import com.voxly.presentation.theme.LocalCoverShapes
 import com.voxly.presentation.theme.LocalReducedMotion
 import com.voxly.presentation.theme.PageTransitionType
-import com.voxly.presentation.theme.rememberAvatarOverlayClip
-import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
-import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
+import com.voxly.presentation.theme.ProvideCoverOverlayClip
 import com.voxly.presentation.theme.rememberPaneBoundsAnimationSpec
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.ui.unit.IntRect
@@ -148,15 +149,6 @@ private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
     NavEntryDecorator<NavKey>(
         decorate = @Composable { entry ->
             val transition = LocalNavAnimatedContentScope.current.transition
-            // 一个 nav entry 只创建一份共享过渡 clip（行端 / 网格圆角），页面内所有行通过
-            // CompositionLocal 复用——否则每一行都会各建一份 Morph、animateFloat 订阅和 Path，
-            // 长列表转场时逐帧开销随行数线性增长。编辑器封面是单例，自行创建即可，无需在此提供。
-            val rowCoverClip = rememberCoverMorphOverlayClip(transition, settled = 0f)
-            val cornerClip = rememberCornerMorphOverlayClip(
-                transition,
-                settledCornerDp = 12f,
-                targetCornerDp = 28f,
-            )
             val exiting =
                 transition.targetState != EnterExitState.Visible
             val blockModifier =
@@ -182,13 +174,9 @@ private fun transitionInputBlocker(): NavEntryDecorator<NavKey> = remember {
                 } else {
                     Modifier
                 }
-            CompositionLocalProvider(
-                LocalCoverRowMorphClip provides rowCoverClip,
-                LocalCoverCornerMorphClip provides cornerClip,
-                LocalCoverAvatarMorphClip provides rememberAvatarOverlayClip(),
-            ) {
-                Box(modifier = blockModifier) { entry.Content() }
-            }
+            // 共享封面过渡的形状 OverlayClip 由各页面 entry 用 ProvideCoverOverlayClip 按
+            // 本页/对端槽位预先创建一次（行内复用），这里只负责过渡期间的输入拦截。
+            Box(modifier = blockModifier) { entry.Content() }
         }
     )
 }
@@ -207,6 +195,13 @@ fun MP3TagNavHost() {
     val libraryBatchViewModel: LibraryBatchViewModel = hiltViewModel()
     val navigationStateViewModel: NavigationStateViewModel = hiltViewModel()
 
+    // 六页封面形状设置：DataStore 流 → MaterialShapes 目录项，经 LocalCoverShapes 提供给所有页面
+    val coverShapeSettings by librarySettingsViewModel.coverShapeSettings.collectAsStateWithLifecycle()
+    val coverStyleSettings by librarySettingsViewModel.coverStyleSettings.collectAsStateWithLifecycle()
+    val coverShapes = remember(coverShapeSettings, coverStyleSettings) {
+        CoverShapes.from(coverShapeSettings, coverStyleSettings)
+    }
+
     // Held in an activity-scoped ViewModel so the navigation position survives activity
     // recreation (e.g. the system relaunch on the first per-app locale application).
     val topLevelBackStack = navigationStateViewModel.topLevelBackStack
@@ -214,6 +209,7 @@ fun MP3TagNavHost() {
     val topLevelRoute = topLevelBackStack.topLevelKey
     val showNavigationBar = isMainScreenKey(topLevelBackStack.backStack.lastOrNull())
 
+    CompositionLocalProvider(LocalCoverShapes provides coverShapes) {
     SharedTransitionLayout {
         val sharedTransitionScope = this@SharedTransitionLayout
 
@@ -314,9 +310,8 @@ fun MP3TagNavHost() {
                     // otherwise the exit animation is skipped and the bar vanishes in one frame
                     // (and re-appears with no enter animation on return).
                     // AnimatedBottomBarContainer also reads the scroll visibility from the shared
-                    // BottomBarVisibilityController (provided above) and animates the slot's
-                    // height in/out. When the bar is hidden the Scaffold reserves no bottom
-                    // space and the inner LazyColumn gets more vertical room to scroll through.
+                    // BottomBarVisibilityController (provided above) and floats the pill up/down
+                    // as a pure translation; the page below keeps its full-size layout throughout.
                     AnimatedBottomBarContainer(visible = showNavigationBar) {
                         FloatingToolbarNavigationBar(
                             destinations = destinations,
@@ -339,6 +334,7 @@ fun MP3TagNavHost() {
             }
         }   // closes ProvideBottomBarVisibilityController
     }       // closes SharedTransitionLayout
+    }       // closes CompositionLocalProvider(LocalCoverShapes)
 }           // closes MP3TagNavHost
 
 
@@ -381,12 +377,21 @@ private fun MP3TagNavDisplay(
         { filePath, coverTag ->
             // Navigate on the same frame as the tap. The cached URI only speeds up the shared
             // element's first frame; on a miss the editor resolves its own album-art fallback.
+            // 共享封面飞入来源：歌曲列表（文件页 / 文件夹内容）或艺术家详情的歌曲行；其它入口
+            // 没有共享封面源，留空即可。
+            val currentKey = topLevelBackStack.backStack.lastOrNull()
+            val sourceSlot = when {
+                currentKey is ArtistDetail -> CoverShapeSlot.ARTIST_DETAIL
+                currentKey == FileBrowser || currentKey is DirectoryContent -> CoverShapeSlot.SONG_LIST
+                else -> null
+            }
             topLevelBackStack.add(
                 MetadataEditor(
                     filePath,
                     coverTag ?: "",
                     coverUri = coverUriProvider.peekCoverUri(albumId = null, filePath = filePath)
-                        ?.toString() ?: ""
+                        ?.toString() ?: "",
+                    coverShapeFrom = sourceSlot?.name ?: ""
                 )
             )
         }
@@ -411,6 +416,11 @@ private fun MP3TagNavDisplay(
         entryProvider = entryProvider<NavKey> {
             entry<FileBrowser>(metadata = pageTransitionMetadata(PageTransitionType.FadeEffects)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
+                ProvideCoverOverlayClip(
+                    mySlot = CoverShapeSlot.SONG_LIST,
+                    otherSlot = CoverShapeSlot.METADATA_EDITOR,
+                    transition = animatedVisibilityScope.transition,
+                ) {
                 FileBrowserAdaptiveScreen(
                     viewModel = libraryViewModel,
                     scanViewModel = libraryScanViewModel,
@@ -428,10 +438,16 @@ private fun MP3TagNavDisplay(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
+                }
             }
 
             entry<Albums>(metadata = pageTransitionMetadata(PageTransitionType.FadeEffects)) {
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
+                ProvideCoverOverlayClip(
+                    mySlot = CoverShapeSlot.ALBUM_LIST,
+                    otherSlot = CoverShapeSlot.ALBUM_DETAIL,
+                    transition = animatedVisibilityScope.transition,
+                ) {
                 AlbumAdaptiveScreen(
                     onNavigateToSettings = { topLevelBackStack.add(Settings) },
                     onNavigateToAlbumDetail = { albumGroup ->
@@ -454,6 +470,7 @@ private fun MP3TagNavDisplay(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
+                }
             }
 
             @OptIn(ExperimentalMaterial3Api::class)
@@ -461,6 +478,11 @@ private fun MP3TagNavDisplay(
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
                 val artistViewModel: ArtistViewModel = hiltViewModel()
                 var showSearchSheet by remember { mutableStateOf(false) }
+                ProvideCoverOverlayClip(
+                    mySlot = CoverShapeSlot.ARTIST_LIST,
+                    otherSlot = CoverShapeSlot.ARTIST_DETAIL,
+                    transition = animatedVisibilityScope.transition,
+                ) {
                 ArtistScreenContent(
                     viewModel = artistViewModel,
                     onNavigateToSettings = { topLevelBackStack.add(Settings) },
@@ -489,6 +511,7 @@ private fun MP3TagNavDisplay(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
+                }
             }
 
             entry<Settings>(metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)) {
@@ -500,6 +523,11 @@ private fun MP3TagNavDisplay(
                 metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
+                ProvideCoverOverlayClip(
+                    mySlot = CoverShapeSlot.SONG_LIST,
+                    otherSlot = CoverShapeSlot.METADATA_EDITOR,
+                    transition = animatedVisibilityScope.transition,
+                ) {
                 DirectoryContentAdaptiveScreen(
                     directoryUri = key.directoryUri,
                     directoryName = key.directoryName,
@@ -534,6 +562,7 @@ private fun MP3TagNavDisplay(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope
                 )
+                }
             }
 
             entry<MetadataEditor>(
@@ -541,12 +570,22 @@ private fun MP3TagNavDisplay(
                 metadata = pageTransitionMetadata(PageTransitionType.FastSpatial)
             ) { key ->
                 val animatedVisibilityScope = LocalNavAnimatedContentScope.current
+                val sourceSlot = remember(key.coverShapeFrom) {
+                    CoverShapeSlot.fromNameOrNull(key.coverShapeFrom) ?: CoverShapeSlot.SONG_LIST
+                }
+                ProvideCoverOverlayClip(
+                    mySlot = CoverShapeSlot.METADATA_EDITOR,
+                    otherSlot = sourceSlot,
+                    transition = animatedVisibilityScope.transition,
+                ) {
                 MetadataEditorEntry(
                     key = key,
                     topLevelBackStack = topLevelBackStack,
                     sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    coverShapeFrom = sourceSlot,
                 )
+                }
             }
 
             entry<ReplayGainScanner>(
@@ -635,6 +674,23 @@ private fun MP3TagNavDisplay(
                 )
             }
 
+            entry<CoverShapeSettingsPage>(
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
+            ) {
+                CoverShapeSettingsScreen(
+                    onNavigateBack = { topLevelBackStack.removeLast() }
+                )
+            }
+
+            entry<PersonalizationPage>(
+                metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
+            ) {
+                PersonalizationScreen(
+                    onNavigateBack = { topLevelBackStack.removeLast() },
+                    onNavigateToCoverShapeSettings = { topLevelBackStack.add(CoverShapeSettingsPage) }
+                )
+            }
+
             entry<LogViewer>(
                 metadata = pageTransitionMetadata(PageTransitionType.DefaultSpatial)
             ) {
@@ -656,6 +712,7 @@ private fun MP3TagNavDisplay(
 private fun SettingsEntry(topLevelBackStack: TopLevelBackStack<NavKey>) {
     SettingsScreen(
         onNavigateBack = { topLevelBackStack.removeLast() },
+        onNavigateToPersonalization = { topLevelBackStack.add(PersonalizationPage) },
         onNavigateToSourceSettings = { topLevelBackStack.add(SourceSettings) },
         onNavigateToLogViewer = { topLevelBackStack.add(LogViewer) },
         onNavigateToScanDirectorySettings = { topLevelBackStack.add(ScanDirectorySettings) }
@@ -667,7 +724,8 @@ private fun MetadataEditorEntry(
     key: MetadataEditor,
     topLevelBackStack: TopLevelBackStack<NavKey>,
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    coverShapeFrom: CoverShapeSlot = CoverShapeSlot.SONG_LIST,
 ) {
     val viewModel = hiltViewModel<MetadataEditorViewModel, MetadataEditorViewModel.Factory>(
         key = "editor:${key.filePath}",
@@ -679,6 +737,7 @@ private fun MetadataEditorEntry(
         coverTag = key.coverTag.takeIf { it.isNotEmpty() },
         sharedElementKey = key.coverTag.takeIf { it.isNotEmpty() },
         coverUri = key.coverUri.takeIf { it.isNotEmpty() },
+        coverShapeFrom = coverShapeFrom,
         onNavigateBack = { topLevelBackStack.removeLast() },
         onNavigateToOnlineMetadata = {
             topLevelBackStack.add(OnlineMetadata(key.filePath))
@@ -856,17 +915,23 @@ private fun AlbumDetailEntry(
             )
         }
     }
-    AlbumDetailScreen(
-        albumName = key.albumName,
-        albumArtist = key.albumArtist.takeIf { it.isNotEmpty() },
-        onNavigateBack = albumOnNavigateBack,
-        onNavigateToMetadata = albumOnNavigateToMetadata,
-        viewModel = viewModel,
-        initialCoverPath = key.initialCoverPath.takeIf { it.isNotEmpty() },
-        initialCoverAlbumId = key.initialCoverAlbumId.takeIf { it > 0 },
-        sharedTransitionScope = sharedTransitionScope,
-        animatedVisibilityScope = animatedVisibilityScope
-    )
+    ProvideCoverOverlayClip(
+        mySlot = CoverShapeSlot.ALBUM_DETAIL,
+        otherSlot = CoverShapeSlot.ALBUM_LIST,
+        transition = animatedVisibilityScope?.transition,
+    ) {
+        AlbumDetailScreen(
+            albumName = key.albumName,
+            albumArtist = key.albumArtist.takeIf { it.isNotEmpty() },
+            onNavigateBack = albumOnNavigateBack,
+            onNavigateToMetadata = albumOnNavigateToMetadata,
+            viewModel = viewModel,
+            initialCoverPath = key.initialCoverPath.takeIf { it.isNotEmpty() },
+            initialCoverAlbumId = key.initialCoverAlbumId.takeIf { it > 0 },
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope
+        )
+    }
 }
 
 @Composable
@@ -891,7 +956,8 @@ private fun ArtistDetailEntry(
                     filePath,
                     coverTag ?: "",
                     coverUri = coverUriProvider.peekCoverUri(albumId = null, filePath = filePath)
-                        ?.toString() ?: ""
+                        ?.toString() ?: "",
+                    coverShapeFrom = CoverShapeSlot.ARTIST_DETAIL.name
                 )
             )
         }
@@ -899,15 +965,29 @@ private fun ArtistDetailEntry(
     val artistOnNavigateToAlbumDetail = remember(topLevelBackStack) { { albumName: String, albumArtist: String? ->
         topLevelBackStack.add(AlbumDetail(albumName, albumArtist ?: ""))
     } }
-    ArtistDetailScreen(
-        artistName = key.artistName,
-        onNavigateBack = artistOnNavigateBack,
-        onNavigateToMetadata = artistOnNavigateToMetadata,
-        onNavigateToAlbumDetail = artistOnNavigateToAlbumDetail,
-        viewModel = viewModel,
-        sharedTransitionScope = sharedTransitionScope,
-        animatedVisibilityScope = animatedVisibilityScope
-    )
+    // 本页有两套共享元素：头像 ↔ 艺术家列表头像；歌曲行 ↔ 元数据编辑页封面。
+    // 各自预先创建一份 overlay clip，页面内对应元素复用。
+    ProvideCoverOverlayClip(
+        mySlot = CoverShapeSlot.ARTIST_DETAIL,
+        otherSlot = CoverShapeSlot.ARTIST_LIST,
+        transition = animatedVisibilityScope?.transition,
+    ) {
+        ProvideCoverOverlayClip(
+            mySlot = CoverShapeSlot.ARTIST_DETAIL,
+            otherSlot = CoverShapeSlot.METADATA_EDITOR,
+            transition = animatedVisibilityScope?.transition,
+        ) {
+            ArtistDetailScreen(
+                artistName = key.artistName,
+                onNavigateBack = artistOnNavigateBack,
+                onNavigateToMetadata = artistOnNavigateToMetadata,
+                onNavigateToAlbumDetail = artistOnNavigateToAlbumDetail,
+                viewModel = viewModel,
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope
+            )
+        }
+    }
 }
 
 /**

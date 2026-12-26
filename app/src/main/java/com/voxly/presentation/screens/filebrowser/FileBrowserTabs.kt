@@ -35,10 +35,11 @@ import com.voxly.R
 import com.voxly.core.util.SortUtil
 import com.voxly.data.local.FileSortOption
 import com.voxly.domain.model.AudioFile
+import com.voxly.presentation.components.LazyGridCoverPreloader
 import com.voxly.presentation.components.LibraryRefreshBox
 import com.voxly.presentation.components.indexbar.AlphabetIndex
-import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
 import com.voxly.presentation.components.indexbar.LazyVerticalGridAlphabetIndexBar
+import com.voxly.presentation.components.indexbar.alphabetIndexContentPadding
 import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
@@ -97,7 +98,7 @@ internal fun AllAudiosTabContent(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 12.dp,
-                        end = if (isNameSort) 12.dp + AlphabetIndexBarWidth else 12.dp,
+                        end = if (isNameSort) alphabetIndexContentPadding() else 12.dp,
                         top = 8.dp,
                         bottom = 8.dp + navBarsBottomInset()
                     ),
@@ -130,7 +131,13 @@ internal fun AllAudiosTabContent(
                 }
             }
         }
-        
+
+        // Keep the next screenful of row covers warm while scrolling the all-songs list.
+        LazyGridCoverPreloader(
+            gridState = lazyGridState,
+            covers = remember(audios) { audios.map { it.path to it.coverAlbumId } }
+        )
+
         if (audios.isNotEmpty()) {
             if (isNameSort) {
                 LazyVerticalGridAlphabetIndexBar(

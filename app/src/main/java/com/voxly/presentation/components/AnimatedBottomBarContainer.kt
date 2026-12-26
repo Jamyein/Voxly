@@ -3,34 +3,32 @@ package com.voxly.presentation.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import com.voxly.presentation.theme.ExpressiveAnimations
-import com.voxly.presentation.theme.LocalReducedMotion
 
 /**
- * Slide-in / slide-out wrapper for the floating pill bottom navigation bar.
+ * Float-up / float-down wrapper for the floating pill bottom navigation bar.
  *
- * Uses [AnimatedVisibility] with vertical expand/shrink + cross-fade to keep the gesture
- * snappy without a hard jump. We do NOT use `Modifier.graphicsLayer.translationY` for the
- * hide animation: the Scaffold's bottomBar slot collapses to zero height on hide, which
- * means the list content gets an extra row of room — that is the whole point of the
- * pattern (read more of the list while the bar is hidden).
+ * Show and hide are a pure vertical translation of the pill — it floats up from the bottom
+ * edge and sinks back down out of view — paired with a short fade so a hide/show interrupted
+ * mid-flight blends instead of popping. [AnimatedVisibility] applies the slide as a
+ * render-phase graphics-layer transform, so no frame of the transition re-measures the bar.
+ *
+ * The pill is an overlay: the host Scaffold measures its body at full window size and the page
+ * ignores the bottom slot's innerPadding, so the slot's height is invisible to the page layout.
+ * That is what lets this wrapper use slide only (no expand/shrink): the content underneath
+ * keeps its layout while the pill floats away over it.
+ *
+ * Timing and the reduced-motion policy live in the motion vocabulary
+ * ([ExpressiveAnimations.bottomBarEnter] / [ExpressiveAnimations.bottomBarExit]): the active
+ * MotionScheme's default spatial spring owns the travel and its fast effects spring owns the
+ * fade; reduced motion collapses both to one frame.
  *
  * The hide/show decision is read from [BottomBarVisibilityController.isVisible] via the
  * [LocalBottomBarVisibilityController] provided by [ProvideBottomBarVisibilityController].
- *
- * Timing is kept short (120 ms): the slot collapse re-lays out the whole Scaffold content, so a
- * long shrink compounds with the page transition that triggers it. 120 ms still reads as a
- * responsive hide while minimizing the re-layout jank window.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AnimatedBottomBarContainer(
     modifier: Modifier = Modifier,
@@ -40,24 +38,13 @@ fun AnimatedBottomBarContainer(
     val controller = LocalBottomBarVisibilityController.current
     val isVisible = visible && controller.isVisible
 
-    // Reduced motion: the slot collapses instantly — no 120ms shrink.
-    if (LocalReducedMotion.current) {
-        if (isVisible) {
-            Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                content()
-            }
-        }
-        return
-    }
-
-    // We use AnimatedVisibility so the layout slot collapses on hide — that is what gives
-    // the underlying LazyColumn more vertical space to scroll through. expandVertically /
-    // shrinkVertically animate the slot's measured height in lockstep with the bar.
+    // AnimatedVisibility stays composed through the exit so the pill finishes its float-down
+    // before the slot drops to zero height; the slot height never affects the page layout.
     AnimatedVisibility(
         visible = isVisible,
         modifier = modifier.fillMaxWidth(),
-        enter = ExpressiveAnimations.bottomBarEnter,
-        exit = ExpressiveAnimations.bottomBarExit
+        enter = ExpressiveAnimations.bottomBarEnter(),
+        exit = ExpressiveAnimations.bottomBarExit(),
     ) {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
             content()

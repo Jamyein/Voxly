@@ -32,8 +32,6 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.size.Precision
-import coil3.size.Scale
 import com.voxly.R
 import com.voxly.data.local.cover.CoverPaletteIdentity
 import com.voxly.data.local.cover.CoverPaletteRepository
@@ -130,8 +128,19 @@ fun AlbumArtImage(
     val coverUriProvider = remember(context) { CoverUriProvider(context) }
     val paletteRepository = remember(context) { context.coverPaletteRepository() }
 
-    var model by remember(albumId, filePath, preResolvedUri) { mutableStateOf<Uri?>(preResolvedUri) }
-    var isLoading by remember(albumId, filePath, preResolvedUri) { mutableStateOf(preResolvedUri == null) }
+    // A pre-warmed cover resolves synchronously from CoverUriProvider's caches; starting from that
+    // URI lets the request (and the memory-cache probe below) run on the very first composition
+    // instead of spending a frame or more on the async resolution path.
+    val peekedCover = remember(albumId, filePath, preResolvedUri) {
+        preResolvedUri?.let { CoverUriProvider.PeekResult.Found(it) }
+            ?: coverUriProvider.peekCover(albumId, filePath)
+    }
+    var model by remember(albumId, filePath, preResolvedUri) {
+        mutableStateOf((peekedCover as? CoverUriProvider.PeekResult.Found)?.uri)
+    }
+    var isLoading by remember(albumId, filePath, preResolvedUri) {
+        mutableStateOf(peekedCover is CoverUriProvider.PeekResult.Unknown)
+    }
     var loadFailed by remember(albumId, filePath, preResolvedUri) { mutableStateOf(false) }
     // True once Coil has drawn the bitmap. Gates the placeholder layer so it
     // disappears only after the image actually rendered (memory-cache hits set
@@ -139,7 +148,7 @@ fun AlbumArtImage(
     var imageLoaded by remember(albumId, filePath, preResolvedUri) { mutableStateOf(false) }
 
     LaunchedEffect(albumId, filePath, coverUriProvider, preResolvedUri) {
-        if (preResolvedUri == null) {
+        if (model == null && isLoading) {
             isLoading = true
             loadFailed = false
             imageLoaded = false
@@ -158,6 +167,19 @@ fun AlbumArtImage(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
+        // Built once per (uri, size, crossfade): rebuilding dropped Coil's memory-cache key
+        // reuse on every recomposition of the row.
+        val px = with(density) { size.roundToPx() }
+        val imageRequest = remember(model, px, crossfade) {
+            model?.let { uri -> coverImageRequest(context, uri, px, crossfade) }
+        }
+        // Coil only delivers a memory-cache hit asynchronously, so a freshly composed row whose
+        // cover is already warm would still show one frame of placeholder. Probing synchronously
+        // lets the warm bitmap paint on the first frame; AsyncImage takes over invisibly.
+        val cachedPainter = remember(imageRequest) {
+            imageRequest?.let { request -> cachedCoverPainter(context, request, px) }
+        }
+
         // Placeholder layer — stays composed UNDER the AsyncImage until the
         // bitmap has drawn. Previously the branches were exclusive, so the
         // moment the URI resolved the shimmer vanished into Coil's empty
@@ -171,28 +193,21 @@ fun AlbumArtImage(
                 contentScale = contentScale
             )
             loadFailed -> placeholder()
+            !imageLoaded && cachedPainter != null -> Image(
+                painter = cachedPainter,
+                contentDescription = contentDescription,
+                modifier = asyncModifier,
+                contentScale = contentScale
+            )
+            // Resolution finished without a cover URI: this artwork simply has none, so show the
+            // caller's steady "no cover" placeholder instead of a frozen shimmer block.
+            model == null && !isLoading -> placeholder()
             !imageLoaded -> {
                 if (shimmerWhileLoading) {
                     ShimmerAlbumArtPlaceholder(isAnimating = isLoading && !loadFailed)
                 } else {
                     placeholder()
                 }
-            }
-        }
-
-        // Built once per (uri, size, crossfade): rebuilding dropped Coil's memory-cache key
-        // reuse on every recomposition of the row.
-        val px = with(density) { size.roundToPx() }
-        val imageRequest = remember(model, px, crossfade) {
-            model?.let { uri ->
-                ImageRequest.Builder(context)
-                    .data(uri)
-                    .size(px)
-                    .precision(Precision.INEXACT)
-                    .scale(Scale.FILL)
-                    .crossfade(crossfade)
-                    .applySharedMemoryCache(uri.toString())
-                    .build()
             }
         }
 

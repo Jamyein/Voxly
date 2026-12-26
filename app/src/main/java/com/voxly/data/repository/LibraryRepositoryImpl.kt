@@ -15,6 +15,7 @@ import com.voxly.domain.model.WhitelistDirectory
 import com.voxly.domain.repository.LibraryChangeEvent
 import com.voxly.domain.repository.LibraryDataHolder
 import com.voxly.domain.repository.LibraryRepository
+import com.voxly.domain.repository.LibraryScanState
 import com.voxly.domain.repository.RefreshStrategy
 import com.voxly.domain.repository.WhitelistRepository
 import kotlinx.coroutines.CancellationException
@@ -74,6 +75,7 @@ class LibraryRepositoryImpl @Inject constructor(
     private val settingsDataStore: SettingsDataStore,
     private val mediaStoreVersionCache: MediaStoreVersionCache,
     private val whitelistRepository: WhitelistRepository,
+    private val scanProgressTracker: LibraryScanProgressTracker,
     @Named("ApplicationScope") private val scope: CoroutineScope,
 ) : LibraryRepository {
 
@@ -93,6 +95,7 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override val isRefreshing: StateFlow<Boolean> = libraryDataHolder.isRefreshing
     override val scanError: SharedFlow<String> = libraryDataHolder.scanError
+    override val scanProgress: StateFlow<LibraryScanState> = scanProgressTracker.state
 
     // Data flows delegate to the scanner.
     // allAudios reads the shared filtered library (filteredAllAudios) so callers
@@ -112,6 +115,13 @@ class LibraryRepositoryImpl @Inject constructor(
 
     private var scanJob: Job? = null
     private var directoryScanJob: Job? = null
+
+    /**
+     * The tracked session whose scan is currently executing in [scanJob], if
+     * any. Set inside the job so a cancel request can cancel exactly that job.
+     */
+    @Volatile
+    private var activeTrackedScan: LibraryScanProgressTracker.TrackedScanSession? = null
 
     /**
      * Timestamp of the last [refreshOnResume] dispatch. Throttles ON_RESUME
@@ -226,8 +236,19 @@ class LibraryRepositoryImpl @Inject constructor(
             is LibraryChangeEvent.Global -> {
                 val existing = pendingGlobal
                 // Strategy strengths by enum ordinal: LAZY(0) < INCREMENTAL(1) < FORCE(2).
-                if (existing == null || event.strategy.ordinal >= existing.strategy.ordinal) {
-                    pendingGlobal = event
+                // A weaker request must not downgrade a pending stronger scan, but
+                // its progress-tracking flags still merge into the pending work.
+                val merged = LibraryChangeEvent.Global(
+                    strategy = if (existing == null || event.strategy.ordinal >= existing.strategy.ordinal) {
+                        event.strategy
+                    } else {
+                        existing.strategy
+                    },
+                    trackProgress = existing?.trackProgress == true || event.trackProgress,
+                    untracked = existing?.untracked == true || event.untracked
+                )
+                if (merged != existing) {
+                    pendingGlobal = merged
                     pendingDirectories.clear()
                     scheduleFlush()
                 }
@@ -262,7 +283,13 @@ class LibraryRepositoryImpl @Inject constructor(
         val global = pendingGlobal
         pendingGlobal = null
         if (global != null) {
-            loadAudioFiles(global.strategy)
+            val session = if (global.trackProgress) scanProgressTracker.activeSession() else null
+            if (global.trackProgress && session == null && !global.untracked) {
+                // The tracked request was cancelled during the merge window and
+                // nothing else asked for this scan.
+                return
+            }
+            loadAudioFiles(global.strategy, session)
             return
         }
 
@@ -321,6 +348,33 @@ class LibraryRepositoryImpl @Inject constructor(
             }
             libraryDataHolder.requestGlobalRefresh(strategy)
         }
+    }
+
+    override fun refreshWithProgress() {
+        // Start the visible session immediately so the settings screen can show
+        // the card during the event-merge window; the coordinator picks this
+        // session up when the merged scan actually starts.
+        scanProgressTracker.start()
+        libraryDataHolder.requestGlobalRefresh(
+            strategy = RefreshStrategy.INCREMENTAL,
+            trackProgress = true
+        )
+    }
+
+    override fun cancelTrackedScan() {
+        val session = scanProgressTracker.activeSession() ?: return
+        val running = activeTrackedScan
+        // Detach first: anything the cancelling job still reports is ignored.
+        scanProgressTracker.cancel(session)
+        if (running === session) {
+            scanJob?.cancel()
+        }
+        // A still-pending tracked request is dropped by flushPendingEvents (no
+        // active session left); an untracked request merged with it still runs.
+    }
+
+    override fun clearScanResult() {
+        scanProgressTracker.clearResult()
     }
 
     override fun initializeApp() {
@@ -395,8 +449,15 @@ class LibraryRepositoryImpl @Inject constructor(
      *   full rescan. Cold-start snapshot checks and resume callbacks use
      *   INCREMENTAL so external deletions in SAF whitelist dirs are purged
      *   (lesson #14).
+     * @param trackedSession session of a progress-tracked refresh
+     *   ([refreshWithProgress]); null for every untracked scan. When the scan
+     *   completes the session publishes Completed, on failure Failed, and on
+     *   cancellation (after being detached) it just abandons itself.
      */
-    private fun loadAudioFiles(strategy: RefreshStrategy = RefreshStrategy.LAZY) {
+    private fun loadAudioFiles(
+        strategy: RefreshStrategy = RefreshStrategy.LAZY,
+        trackedSession: LibraryScanProgressTracker.TrackedScanSession? = null
+    ) {
         // A LAZY no-op must never cancel an in-flight scan. loadAudioFiles used
         // to cancel scanJob unconditionally, so a resume/periodic LAZY event
         // arriving mid-scan killed the whitelist incremental before it wrote to
@@ -406,109 +467,132 @@ class LibraryRepositoryImpl @Inject constructor(
         if (strategy == RefreshStrategy.LAZY && scanJob?.isActive == true) return
         scanJob?.cancel()
         scanJob = scope.launch {
-            val loadStart = PerfLog.now()
-            val forceRefresh = strategy == RefreshStrategy.FORCE
-            val isIncremental = strategy != RefreshStrategy.FORCE
-            val hasCacheNow = audioFileScanner.hasCachedData()
-            Timber.tag("Voxly").i("DIAG loadAudioFiles strategy=$strategy hasCache=$hasCacheNow force=$forceRefresh")
-            PerfLog.at("M2/loadAudioFiles.start", "strategy=$strategy hasCache=$hasCacheNow")
-            // LAZY + cached data = nothing to scan: the aggregator already
-            // rendered the cache. Short-circuit BEFORE beginScan so the
-            // skeleton / pull-to-refresh never flashes on cold start.
-            if (strategy == RefreshStrategy.LAZY && hasCacheNow) {
-                PerfLog.at("M2/scan.skip.lazyCached")
-                _isInitialLoad.update { false }
-                return@launch
-            }
-            // MediaStore version short-circuit: when the collection is
-            // provably unchanged since the last successful scan, the diff
-            // inside the incremental scan would find nothing anyway — skip
-            // the two full MediaStore queries + purge entirely. Skipped when
-            // FORCE (user asked for a real rescan) and when SAF whitelist
-            // dirs are configured (their deletions never bump the MediaStore
-            // version, so they are the guaranteed purge point — lesson #14).
-            // The MediaStore observer / SAF watcher fire only on real
-            // changes, so a changed version always lets this pass.
-            if (isIncremental && hasCacheNow && shouldSkipScanForUnchangedMediaStore()) {
-                Timber.tag("Voxly").i("DIAG MediaStore version unchanged, skipping cold-start/resume scan")
-                PerfLog.at("M2/scan.skip.versionUnchanged")
-                _isInitialLoad.update { false }
-                return@launch
-            }
-            // Cache is already rendered by the aggregator's kickOffInitialBuild —
-            // release the skeleton immediately so the cold-start INCREMENTAL scan
-            // runs silently in the background instead of flashing the skeleton /
-            // spinner. A first install (no cache) keeps the skeleton until the
-            // full scan finishes.
-            if (hasCacheNow) {
-                _isInitialLoad.update { false }
-            }
-            val shouldShowRefresh = forceRefresh || _isInitialLoad.value
-            if (shouldShowRefresh) {
-                libraryDataHolder.beginScan()
-            }
+            // A tracked request can be cancelled between the coordinator's
+            // "session is active" check and this job actually starting.
+            if (trackedSession != null && !trackedSession.isActive()) return@launch
+            if (trackedSession != null) activeTrackedScan = trackedSession
             try {
-                // Read the whitelist synchronously (zero-copy): a just-added
-                // directory must be scanned directory-scoped, or the scan falls
-                // to the global path and the DIRECTORIES tab stays card-less.
-                val selectedDirs = currentSelectedDirectories()
-                if (selectedDirs.isNotEmpty()) {
-                    val hasCache = audioFileScanner.hasCachedData()
-                    if (forceRefresh || !hasCache || strategy == RefreshStrategy.INCREMENTAL) {
-                        val useIncremental = isIncremental && hasCache
-                        scanSelectedDirectories(selectedDirs, useIncremental, forceRefresh)
-                    }
+                val loadStart = PerfLog.now()
+                val forceRefresh = strategy == RefreshStrategy.FORCE
+                val isIncremental = strategy != RefreshStrategy.FORCE
+                val hasCacheNow = audioFileScanner.hasCachedData()
+                Timber.tag("Voxly").i("DIAG loadAudioFiles strategy=$strategy hasCache=$hasCacheNow force=$forceRefresh")
+                PerfLog.at("M2/loadAudioFiles.start", "strategy=$strategy hasCache=$hasCacheNow")
+                // LAZY + cached data = nothing to scan: the aggregator already
+                // rendered the cache. Short-circuit BEFORE beginScan so the
+                // skeleton / pull-to-refresh never flashes on cold start.
+                if (strategy == RefreshStrategy.LAZY && hasCacheNow) {
+                    PerfLog.at("M2/scan.skip.lazyCached")
                     _isInitialLoad.update { false }
+                    trackedSession?.complete()
                     return@launch
                 }
-
-                if (forceRefresh || !audioFileScanner.hasCachedData()) {
-                    audioFileScanner.scan(
-                        directoryPaths = emptyList(),
-                        incremental = isIncremental,
-                        forceRefresh = forceRefresh
-                    )
-                } else if (isIncremental) {
-                    // Diff-based incremental scan (MediaStore DATE_MODIFIED >
-                    // last scan time): re-reads only changed files, retains the
-                    // rest from cache, purges files deleted from MediaStore.
-                    // Runs whenever the user, a system trigger, or a cold-start
-                    // snapshot check asks for one.
-                    audioFileScanner.scan(
-                        directoryPaths = emptyList(),
-                        incremental = true,
-                        forceRefresh = false,
-                    )
+                // MediaStore version short-circuit: when the collection is
+                // provably unchanged since the last successful scan, the diff
+                // inside the incremental scan would find nothing anyway — skip
+                // the two full MediaStore queries + purge entirely. Skipped when
+                // FORCE (user asked for a real rescan) and when SAF whitelist
+                // dirs are configured (their deletions never bump the MediaStore
+                // version, so they are the guaranteed purge point — lesson #14).
+                // The MediaStore observer / SAF watcher fire only on real
+                // changes, so a changed version always lets this pass.
+                if (isIncremental && hasCacheNow && shouldSkipScanForUnchangedMediaStore()) {
+                    Timber.tag("Voxly").i("DIAG MediaStore version unchanged, skipping cold-start/resume scan")
+                    PerfLog.at("M2/scan.skip.versionUnchanged")
+                    _isInitialLoad.update { false }
+                    trackedSession?.complete()
+                    return@launch
                 }
-                _isInitialLoad.update { false }
-
-                // Persist the current MediaStore version AFTER a successful
-                // scan so subsequent calls can short-circuit. This is safe
-                // even on the cache-served path: the cache IS the current
-                // MediaStore state at the recorded version.
-                if (!forceRefresh) {
-                    val v = mediaStoreVersionCache.current()
-                    if (v.isNotEmpty()) settingsDataStore.setLastKnownMediaStoreVersion(v)
+                // Cache is already rendered by the aggregator's kickOffInitialBuild —
+                // release the skeleton immediately so the cold-start INCREMENTAL scan
+                // runs silently in the background instead of flashing the skeleton /
+                // spinner. A first install (no cache) keeps the skeleton until the
+                // full scan finishes.
+                if (hasCacheNow) {
+                    _isInitialLoad.update { false }
                 }
-            } catch (e: CancellationException) {
-                Timber.tag(TAG).d("Audio files load cancelled")
-                throw e
-            } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Failed to load audio files")
-                val msg = e.message ?: "Unknown scan error"
-                libraryDataHolder.emitScanError(msg)
-            } finally {
-                PerfLog.took("M2/loadAudioFiles", loadStart, "strategy=$strategy")
+                val shouldShowRefresh = forceRefresh || _isInitialLoad.value
                 if (shouldShowRefresh) {
-                    libraryDataHolder.endScan()
+                    libraryDataHolder.beginScan()
                 }
-                // Release the skeleton even when this scan was cancelled or
-                // failed (lesson #28 — data readiness decides, not scan
-                // completion). A cancelled scan may still have left partial
-                // cache that the aggregator already rendered (Albums/Artists
-                // show data); keeping the Files skeleton up in that case is
-                // exactly the reported bug.
-                _isInitialLoad.update { false }
+                try {
+                    // Read the whitelist synchronously (zero-copy): a just-added
+                    // directory must be scanned directory-scoped, or the scan falls
+                    // to the global path and the DIRECTORIES tab stays card-less.
+                    val selectedDirs = currentSelectedDirectories()
+                    if (selectedDirs.isNotEmpty()) {
+                        val hasCache = audioFileScanner.hasCachedData()
+                        if (forceRefresh || !hasCache || strategy == RefreshStrategy.INCREMENTAL) {
+                            val useIncremental = isIncremental && hasCache
+                            scanSelectedDirectories(
+                                directories = selectedDirs,
+                                isIncremental = useIncremental,
+                                forceRefresh = forceRefresh,
+                                trackedSession = trackedSession
+                            )
+                        }
+                        _isInitialLoad.update { false }
+                    } else {
+                        if (forceRefresh || !audioFileScanner.hasCachedData()) {
+                            audioFileScanner.scan(
+                                directoryPaths = emptyList(),
+                                incremental = isIncremental,
+                                forceRefresh = forceRefresh,
+                                progress = trackedSession
+                            )
+                        } else if (isIncremental) {
+                            // Diff-based incremental scan (MediaStore DATE_MODIFIED >
+                            // last scan time): re-reads only changed files, retains the
+                            // rest from cache, purges files deleted from MediaStore.
+                            // Runs whenever the user, a system trigger, or a cold-start
+                            // snapshot check asks for one.
+                            audioFileScanner.scan(
+                                directoryPaths = emptyList(),
+                                incremental = true,
+                                forceRefresh = false,
+                                progress = trackedSession
+                            )
+                        }
+                        _isInitialLoad.update { false }
+
+                        // Persist the current MediaStore version AFTER a successful
+                        // scan so subsequent calls can short-circuit. This is safe
+                        // even on the cache-served path: the cache IS the current
+                        // MediaStore state at the recorded version.
+                        if (!forceRefresh) {
+                            val v = mediaStoreVersionCache.current()
+                            if (v.isNotEmpty()) settingsDataStore.setLastKnownMediaStoreVersion(v)
+                        }
+                    }
+                    trackedSession?.complete()
+                } catch (e: CancellationException) {
+                    Timber.tag(TAG).d("Audio files load cancelled")
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag(TAG).e(e, "Failed to load audio files")
+                    val msg = e.message ?: "Unknown scan error"
+                    libraryDataHolder.emitScanError(msg)
+                    trackedSession?.fail(msg)
+                } finally {
+                    PerfLog.took("M2/loadAudioFiles", loadStart, "strategy=$strategy")
+                    if (shouldShowRefresh) {
+                        libraryDataHolder.endScan()
+                    }
+                    // Release the skeleton even when this scan was cancelled or
+                    // failed (lesson #28 — data readiness decides, not scan
+                    // completion). A cancelled scan may still have left partial
+                    // cache that the aggregator already rendered (Albums/Artists
+                    // show data); keeping the Files skeleton up in that case is
+                    // exactly the reported bug.
+                    _isInitialLoad.update { false }
+                }
+            } finally {
+                if (trackedSession != null) {
+                    if (activeTrackedScan === trackedSession) activeTrackedScan = null
+                    // No-op when complete()/fail() already detached the session;
+                    // otherwise (cancelled / superseded) the card just goes away.
+                    trackedSession.abandonIfActive()
+                }
             }
         }
     }
@@ -537,7 +621,8 @@ class LibraryRepositoryImpl @Inject constructor(
     private suspend fun scanSelectedDirectories(
         directories: List<WhitelistDirectory>,
         isIncremental: Boolean = false,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        trackedSession: LibraryScanProgressTracker.TrackedScanSession? = null
     ) {
         Timber.d(TAG, "Scanning ${directories.size} directories (incremental=$isIncremental, force=$forceRefresh)")
         Timber.tag("Voxly").i("DIAG scanSelectedDirectories incremental=$isIncremental force=$forceRefresh")
@@ -553,7 +638,8 @@ class LibraryRepositoryImpl @Inject constructor(
                 val files = audioFileScanner.scan(
                     directoryPaths = paths,
                     incremental = isIncremental,
-                    forceRefresh = forceRefresh
+                    forceRefresh = forceRefresh,
+                    progress = trackedSession
                 )
 
                 withContext(Dispatchers.Default) {
@@ -575,6 +661,7 @@ class LibraryRepositoryImpl @Inject constructor(
             Timber.tag(TAG).e("Directory scan failed for ${directories.joinToString { it.path }}", e)
             val msg = e.message ?: "Directory scan failed"
             libraryDataHolder.emitScanError(msg)
+            trackedSession?.fail(msg)
         } finally {
             _directoryLoadingState.update { it - dirUris }
         }

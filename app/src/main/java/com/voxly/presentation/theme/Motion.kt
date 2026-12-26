@@ -24,6 +24,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -432,15 +433,38 @@ object ExpressiveAnimations {
         }
     }
 
-    // ===== Bottom bar slot — centralized timing =====
-    // Deliberately a short tween, not a spring: the Scaffold bottomBar slot collapses to zero
-    // height on hide, re-laying out the whole content underneath. A spring (even the fast
-    // tier) would overshoot the slot height and cause a visible content jump; 120ms keeps the
-    // hide snappy while minimizing the re-layout jank window. The number lives here, with the
-    // rest of the motion vocabulary, instead of inline in the component.
+    // ===== Bottom bar slot — floating pill show/hide =====
+    // The pill is an overlay: the host Scaffold measures its body at full window size and the
+    // content ignores the bottom slot's innerPadding, so the slot's height never re-lays out the
+    // page. That frees the transition to be a pure render-phase transform — the pill floats up
+    // from the bottom edge on show and sinks back down out of view on hide (full-height travel),
+    // with a short effects fade so a hide/show interrupted mid-flight blends instead of popping.
+    // Spatial travel uses the default spatial token (same vertical-slide pairing as the selection
+    // toolbar); reduced motion collapses both transitions to one frame.
 
-    val bottomBarEnter: EnterTransition = fadeIn(tween(120)) + expandVertically(tween(120))
-    val bottomBarExit: ExitTransition = fadeOut(tween(120)) + shrinkVertically(tween(120))
+    @Composable
+    fun bottomBarEnter(): EnterTransition {
+        if (LocalReducedMotion.current) return EnterTransition.None
+        val scheme = MaterialTheme.motionScheme
+        return remember(scheme) {
+            slideInVertically(
+                animationSpec = scheme.defaultSpatialSpec<IntOffset>(),
+                initialOffsetY = { it },
+            ) + fadeIn(animationSpec = scheme.fastEffectsSpec<Float>())
+        }
+    }
+
+    @Composable
+    fun bottomBarExit(): ExitTransition {
+        if (LocalReducedMotion.current) return ExitTransition.None
+        val scheme = MaterialTheme.motionScheme
+        return remember(scheme) {
+            slideOutVertically(
+                animationSpec = scheme.defaultSpatialSpec<IntOffset>(),
+                targetOffsetY = { it },
+            ) + fadeOut(animationSpec = scheme.fastEffectsSpec<Float>())
+        }
+    }
 }
 
 /**

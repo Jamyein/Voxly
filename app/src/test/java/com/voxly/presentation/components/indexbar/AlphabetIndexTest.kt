@@ -1,5 +1,6 @@
 package com.voxly.presentation.components.indexbar
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,6 +11,16 @@ class AlphabetIndexTest {
 
     private val ascendingLabels = listOf("0") + ('A'..'Z').map(Char::toString) + "#"
     private val descendingLabels = ('Z' downTo 'A').map(Char::toString) + listOf("0", "#")
+
+    @Test
+    fun `index strip is slim and folds the list margin instead of adding to it`() {
+        assertEquals(20.dp, AlphabetIndexBarWidth)
+        // Library (12dp) and audio-list (8dp) margins fold into the strip.
+        assertEquals(20.dp, alphabetIndexContentPadding(12.dp))
+        assertEquals(20.dp, alphabetIndexContentPadding(8.dp))
+        // A list with an even wider trailing margin keeps it.
+        assertEquals(24.dp, alphabetIndexContentPadding(24.dp))
+    }
 
     private fun build(labels: List<Char>, descending: Boolean = false): AlphabetIndex =
         AlphabetIndex.build(labels, descending) { it }

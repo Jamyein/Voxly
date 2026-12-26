@@ -9,6 +9,7 @@ import com.voxly.data.local.scanner.FilterEngine
 import com.voxly.data.local.scanner.MediaStoreDataSource
 import com.voxly.data.local.scanner.FastScanProcessor
 import com.voxly.data.local.scanner.ScanFilterProvider
+import com.voxly.data.local.scanner.ScanProgressSink
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -303,23 +304,34 @@ class AudioFileScanner @Inject constructor(
      * @param directoryPaths Optional list of specific directories to scan. If null/empty, scans all audio files.
      * @param incremental If true, only scans changed files. If false, full scan.
      * @param forceRefresh If true, ignores cache and performs full scan.
+     * @param progress Optional sink for a progress-tracked scan (phase, per-file
+     *   progress, summary). Passed through to the active scan strategy.
      */
     suspend fun scan(
         directoryPaths: List<String>? = null,
         incremental: Boolean = false,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        progress: ScanProgressSink? = null
     ): List<AudioFile> = scanMutex.withLock {
         val servedFromCache = hasCachedData() && !incremental && !forceRefresh
 
         val files = when {
-            !directoryPaths.isNullOrEmpty() -> directoryScanStrategy.scanDirectories(directoryPaths, incremental, forceRefresh)
+            !directoryPaths.isNullOrEmpty() -> directoryScanStrategy.scanDirectories(
+                directoryPaths,
+                incremental,
+                forceRefresh,
+                progress
+            )
             incremental && hasCachedData() -> {
                 // Progressive scan path: intermediate batches are written to
                 // cache as they arrive, so the UI sees results in stages.
-                incrementalScanStrategy.scan { batch ->
-                    libraryCache.updateCache(batch)
-                    libraryCache.bumpCacheVersion()
-                }
+                incrementalScanStrategy.scan(
+                    onProgress = { batch ->
+                        libraryCache.updateCache(batch)
+                        libraryCache.bumpCacheVersion()
+                    },
+                    progress = progress
+                )
             }
             else -> {
                 if (servedFromCache) {
@@ -329,7 +341,7 @@ class AudioFileScanner @Inject constructor(
                         return@withLock libraryCache.getCachedAudioFilesOnce()
                     }
                 }
-                globalScanStrategy.scan()
+                globalScanStrategy.scan(progress)
             }
         }
 

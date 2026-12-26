@@ -52,6 +52,16 @@ interface LibraryRepository {
     /** Emitted on scan errors — UI collects and shows Snackbar. */
     val scanError: SharedFlow<String>
 
+    // ─── Progress-tracked scan ─────────────────────────────
+
+    /**
+     * Progress and result of the scan started by [refreshWithProgress].
+     * [LibraryScanState.Idle] whenever no tracked scan is running or awaiting
+     * acknowledgement. Tracked scans run on the application scope, so the state
+     * survives the screen that started them.
+     */
+    val scanProgress: StateFlow<LibraryScanState>
+
     // ─── Scan trigger (fire-and-forget) ────────────────────
 
     /**
@@ -59,6 +69,29 @@ interface LibraryRepository {
      * + collectLatest so concurrent requests collapse into one scan.
      */
     fun refresh(strategy: RefreshStrategy = RefreshStrategy.LAZY)
+
+    /**
+     * Request an incremental refresh whose progress and result are published on
+     * [scanProgress]. Used after the user adds a whitelist directory so the
+     * settings screen can show a determinate scan progress card.
+     *
+     * Starting a tracked refresh supersedes any tracked refresh already running
+     * or pending.
+     */
+    fun refreshWithProgress()
+
+    /**
+     * Cancels the in-flight (or pending) refresh started by [refreshWithProgress]
+     * and returns [scanProgress] to [LibraryScanState.Idle]. No-op when no
+     * tracked refresh is active.
+     */
+    fun cancelTrackedScan()
+
+    /**
+     * Consumes a terminal [scanProgress] state ([LibraryScanState.Completed] /
+     * [LibraryScanState.Failed]) back to [LibraryScanState.Idle].
+     */
+    fun clearScanResult()
 
     // ─── Single-file sync (metadata edit) ──────────────────
 

@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Density
@@ -31,6 +32,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.voxly.R
+import com.voxly.domain.model.CoverShapeSlot
 import com.voxly.presentation.components.AlbumCoverDecodeSize
 import com.voxly.presentation.components.applySharedMemoryCache
 import com.voxly.presentation.components.CoverTransitionBridge
@@ -38,9 +40,9 @@ import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import com.voxly.presentation.components.RoleGradientBadge
 import com.voxly.presentation.components.rememberRoleAccent
 import com.voxly.presentation.theme.emphasizedTitleMedium
-import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
+import com.voxly.presentation.theme.LocalCoverShapes
+import com.voxly.presentation.theme.rememberCoverShapeOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
-import com.voxly.presentation.theme.rememberSettledCoverShape
 
 /**
  * Album art section for metadata editor.
@@ -81,11 +83,18 @@ fun AlbumArtSection(
     overlayClipViewport: State<Rect>? = null,
     sharedContentState: SharedContentState? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedContentScope: AnimatedVisibilityScope? = null
+    animatedContentScope: AnimatedVisibilityScope? = null,
+    /** 共享封面飞入的来源页面槽位（歌曲列表 / 艺术家详情歌曲行）；决定过渡起点形状。 */
+    coverShapeFrom: CoverShapeSlot? = null,
+    /** 沉浸式内容面板上沿的 root-Y（px）：过渡期间 overlay 封面在面板以下不绘制，避免层级翻转。 */
+    sheetCutTopY: State<Float>? = null,
+    modifier: Modifier = Modifier,
 ) {
     val coverKey = coverTag ?: filePath?.let { createAlbumArtSharedElementKey(it) }
     val context = LocalContext.current
-    val shape = MaterialTheme.shapes.extraLarge
+    // 封面风格：沉浸式时封面通栏贴顶、直角不裁切，并按屏幕宽度解码避免上采样发虚。
+    val coverConfig = LocalCoverShapes.current
+    val immersiveCover = coverConfig.isImmersive(CoverShapeSlot.METADATA_EDITOR)
     // URI 优先：未改封面时显示共享过渡的稳定 URI（单次解码、无二次加载）；
     // 用户改封面后 fallbackUri 置 null，回落到编辑字节。
     val displayModel: Any? = fallbackUri ?: albumArt
@@ -93,7 +102,7 @@ fun AlbumArtSection(
     // 空态占位用角色渐变，filePath hash 保证同一文件颜色稳定
     val roleAccent = rememberRoleAccent(filePath ?: "")
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -103,7 +112,12 @@ fun AlbumArtSection(
         ) {
             // 统一解码尺寸与缓存 key（同列表行/网格/详情/预加载）：进入编辑器首帧直接命中
             // 内存缓存，不在共享过渡期间重解码，消除闪烁、清晰度跳变与卡帧。
-            val coverSizePx = with(LocalDensity.current) { AlbumCoverDecodeSize.roundToPx() }
+            val coverDisplaySize = if (immersiveCover) {
+                LocalConfiguration.current.screenWidthDp.dp.coerceAtLeast(AlbumCoverDecodeSize)
+            } else {
+                AlbumCoverDecodeSize
+            }
+            val coverSizePx = with(LocalDensity.current) { coverDisplaySize.roundToPx() }
             val albumArtRequest = remember(displayModel, coverSizePx) {
                 displayModel?.let { model ->
                     // 编辑字节必须独立 key，否则会命中旧封面的 URI 缓存。
@@ -123,19 +137,21 @@ fun AlbumArtSection(
             }
 
             // 形状渐变全部发生在 overlay：`clipInOverlayDuringTransition`（OverlayClip）让框架在
-            // 过渡期间逐帧裁剪（首帧即对端形状 = 列表行 Cookie，随后随 bounds 同 spec 渐变到
-            // 本端圆角方形），本地渲染恒为稳态圆角方形。clip 放在 sharedElement **外层**（不进
-            // overlay 录制），避免与 OverlayClip 的 morph 求交削形。
-            val coverShape = rememberSettledCoverShape()
+            // 过渡期间逐帧裁剪（首帧即对端来源页所选形状，随后随 bounds 同 spec 渐变到本页所选
+            // 形状），本地渲染恒为本页稳态形状。clip 放在 sharedElement **外层**（不进 overlay
+            // 录制），避免与 OverlayClip 的 morph 求交削形。
+            val coverShape = coverConfig.polygonFor(CoverShapeSlot.METADATA_EDITOR).toShape()
             val sharedModifier = if (
                 coverKey != null &&
                 sharedContentState != null &&
                 sharedTransitionScope != null &&
                 animatedContentScope != null
             ) {
-                val morphClip = rememberCoverMorphOverlayClip(
-                    animatedContentScope.transition,
-                    settled = 1f
+                val morphClip = rememberCoverShapeOverlayClip(
+                    transition = animatedContentScope.transition,
+                    mySlot = CoverShapeSlot.METADATA_EDITOR,
+                    otherSlot = coverShapeFrom ?: CoverShapeSlot.SONG_LIST,
+                    sheetCutTopY = sheetCutTopY,
                 )
                 val overlayClip = if (overlayClipViewport != null) {
                     remember(morphClip, overlayClipViewport) {
@@ -239,38 +255,55 @@ fun AlbumArtSection(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // 身份 pill：文件名 + 格式，给页面"这是哪首歌"的锚点（不重复可编辑的歌名）
-        val fileName = filePath?.substringAfterLast('/')
-        if (!fileName.isNullOrBlank()) {
-            Row(
+        // 形状卡片模式：文件名 pill 在封面下方；沉浸式由外层的内容面板渲染（叠压封面底部）
+        if (!immersiveCover) {
+            Spacer(modifier = Modifier.height(10.dp))
+            MetadataFilePill(
+                filePath = filePath,
+                formatLabel = formatLabel,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
+            )
+        }
+    }
+}
+
+/**
+ * 身份 pill：文件名 + 格式，给页面"这是哪首歌"的锚点（不重复可编辑的歌名）。
+ * 形状卡片模式位于封面下方；沉浸式模式位于上浮叠压封面的内容面板内。
+ */
+@Composable
+internal fun MetadataFilePill(
+    filePath: String?,
+    formatLabel: String?,
+    modifier: Modifier = Modifier,
+) {
+    val fileName = filePath?.substringAfterLast('/')
+    if (fileName.isNullOrBlank()) return
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painter = com.voxly.presentation.icons.appIconPainter(com.voxly.presentation.icons.AppIcon.AudioFile),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (formatLabel.isNullOrBlank()) fileName else "${fileName.substringBeforeLast('.')} · $formatLabel",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                Icon(
+                    painter = com.voxly.presentation.icons.appIconPainter(com.voxly.presentation.icons.AppIcon.AudioFile),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (formatLabel.isNullOrBlank()) fileName else "${fileName.substringBeforeLast('.')} · $formatLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

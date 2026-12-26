@@ -16,6 +16,7 @@ import com.voxly.domain.repository.AudioRepository
 import com.voxly.domain.repository.LibraryRepository
 import com.voxly.domain.repository.RefreshStrategy
 import com.voxly.domain.repository.WhitelistRepository
+import com.voxly.presentation.ui.CoverPreloadManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +55,8 @@ class LibraryScanViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val whitelistRepository: WhitelistRepository,
     private val safWriteAccessService: SafWriteAccessService,
-    private val audioRepository: AudioRepository
+    private val audioRepository: AudioRepository,
+    private val coverPreloadManager: CoverPreloadManager
 ) : ViewModel() {
 
     companion object {
@@ -184,6 +186,14 @@ class LibraryScanViewModel @Inject constructor(
     /** Incremental scan of a single whitelist directory. */
     fun refreshDirectoryIncremental(directoryUri: String) {
         libraryRepository.refreshDirectoryIncremental(directoryUri)
+    }
+
+    /**
+     * Warms the first screen of a folder's cover row while its tile is visible, so opening the
+     * folder's song list paints the covers on the first frame instead of flashing placeholders.
+     */
+    fun prewarmDirectoryCovers(directoryUri: String) {
+        coverPreloadManager.prewarmDirectory(directoryUri)
     }
 
     /** Cold-start entry: request the initial snapshot-check scan. */

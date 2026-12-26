@@ -6,6 +6,7 @@ import com.voxly.data.local.metadata.lightweight.LightweightMetadataParser
 import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioFormat
 import com.voxly.domain.model.AudioMetadata
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -16,6 +17,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -97,21 +99,34 @@ class FileProcessor @Inject constructor(
         )
     }
 
+    /**
+     * Parses [filePaths] in parallel.
+     *
+     * @param onFileProcessed invoked after every file attempt (success or
+     *   failure) with the cumulative processed count, for scan progress. Called
+     *   from IO workers, so it must be thread-safe.
+     */
     suspend fun scanFilesInParallel(
         filePaths: List<String>,
-        maxConcurrency: Int = 4
+        maxConcurrency: Int = 4,
+        onFileProcessed: ((processed: Int, path: String) -> Unit)? = null
     ): List<AudioFile> = coroutineScope {
         val scanStart = PerfLog.now()
         val semaphore = Semaphore(maxConcurrency)
+        val processed = AtomicInteger(0)
         filePaths
             .map { path ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         try {
                             createAudioFileFromPath(path)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Timber.w(TAG, "Failed to scan: $path", e)
                             null
+                        } finally {
+                            onFileProcessed?.invoke(processed.incrementAndGet(), path)
                         }
                     }
                 }

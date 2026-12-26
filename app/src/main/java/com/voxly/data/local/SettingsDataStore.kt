@@ -22,6 +22,12 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.voxly.core.util.Constants
+import com.voxly.domain.model.CoverShapeSettings
+import com.voxly.domain.model.CoverShapeSlot
+import com.voxly.domain.model.CoverStyle
+import com.voxly.domain.model.CoverStylePage
+import com.voxly.domain.model.CoverStyleSettings
+import com.voxly.domain.model.DEFAULT_COVER_SHAPE_ID
 import com.voxly.domain.model.DataSourceConfig
 import com.voxly.domain.model.DataSourceType
 import com.voxly.domain.model.SourceConfigurations
@@ -52,6 +58,24 @@ class SettingsDataStore @Inject constructor(
             val SELECTED_DIRECTORY_URIS = stringPreferencesKey("selected_directory_uris")
             val APPLE_COUNTRY_CODE = stringPreferencesKey("apple_country_code")
             val FILE_BROWSER_ROOT_TAB = stringPreferencesKey("file_browser_root_tab")
+        }
+
+        /**
+         * 六页封面形状（MaterialShapes 的 id 字符串）。未设置的键读作默认 Square。
+         */
+        object CoverShape {
+            val SONG_LIST = stringPreferencesKey("cover_shape_song_list")
+            val METADATA_EDITOR = stringPreferencesKey("cover_shape_metadata_editor")
+            val ALBUM_LIST = stringPreferencesKey("cover_shape_album_list")
+            val ALBUM_DETAIL = stringPreferencesKey("cover_shape_album_detail")
+            val ARTIST_LIST = stringPreferencesKey("cover_shape_artist_list")
+            val ARTIST_DETAIL = stringPreferencesKey("cover_shape_artist_detail")
+        }
+
+        /** 两个页面的封面呈现风格（SHAPED_CARD / IMMERSIVE_COVER）。 */
+        object CoverStyleKeys {
+            val METADATA_EDITOR = stringPreferencesKey("cover_style_metadata_editor")
+            val ALBUM_DETAIL = stringPreferencesKey("cover_style_album_detail")
         }
 
         object OnlineSearch {
@@ -937,6 +961,78 @@ class SettingsDataStore @Inject constructor(
     suspend fun setFileBrowserRootTab(tab: String) {
         context.settingsDataStore.edit { preferences ->
             preferences[Theme.FILE_BROWSER_ROOT_TAB] = tab
+        }
+    }
+
+    // ==================== Cover Shape Settings ====================
+
+    /**
+     * 六页封面形状设置。缺失/空值按默认 Square 读取；形状 id 的合法性由展示层
+     * （CoverShapeOption.fromId）兜底解析，这里保持原始字符串以便未来新增形状。
+     */
+    val coverShapeSettings: Flow<CoverShapeSettings> = context.settingsDataStore.data
+        .map { preferences ->
+            CoverShapeSettings(
+                songList = preferences[CoverShape.SONG_LIST].orDefaultCoverShapeId(),
+                metadataEditor = preferences[CoverShape.METADATA_EDITOR].orDefaultCoverShapeId(),
+                albumList = preferences[CoverShape.ALBUM_LIST].orDefaultCoverShapeId(),
+                albumDetail = preferences[CoverShape.ALBUM_DETAIL].orDefaultCoverShapeId(),
+                artistList = preferences[CoverShape.ARTIST_LIST].orDefaultCoverShapeId(),
+                artistDetail = preferences[CoverShape.ARTIST_DETAIL].orDefaultCoverShapeId(),
+            )
+        }
+        .distinctUntilChanged()
+
+    private fun String?.orDefaultCoverShapeId(): String =
+        this?.takeIf { it.isNotBlank() } ?: DEFAULT_COVER_SHAPE_ID
+
+    /**
+     * 保存某一页的封面形状（MaterialShapes 形状 id，如 "Square" / "Cookie9Sided"）。
+     */
+    suspend fun setCoverShape(slot: CoverShapeSlot, shapeId: String) {
+        val key = when (slot) {
+            CoverShapeSlot.SONG_LIST -> CoverShape.SONG_LIST
+            CoverShapeSlot.METADATA_EDITOR -> CoverShape.METADATA_EDITOR
+            CoverShapeSlot.ALBUM_LIST -> CoverShape.ALBUM_LIST
+            CoverShapeSlot.ALBUM_DETAIL -> CoverShape.ALBUM_DETAIL
+            CoverShapeSlot.ARTIST_LIST -> CoverShape.ARTIST_LIST
+            CoverShapeSlot.ARTIST_DETAIL -> CoverShape.ARTIST_DETAIL
+        }
+        Timber.tag(TAG).d("setCoverShape: ${slot.name} = $shapeId")
+        context.settingsDataStore.edit { preferences ->
+            preferences[key] = shapeId
+        }
+    }
+
+    // ==================== Cover Style Settings ====================
+
+    /**
+     * 元数据编辑页 / 专辑详情页的封面风格。缺失或未知值按 SHAPED_CARD 读取。
+     */
+    val coverStyleSettings: Flow<CoverStyleSettings> = context.settingsDataStore.data
+        .map { preferences ->
+            CoverStyleSettings(
+                metadataEditor = CoverStyleSettings.styleFromName(
+                    preferences[CoverStyleKeys.METADATA_EDITOR]
+                ),
+                albumDetail = CoverStyleSettings.styleFromName(
+                    preferences[CoverStyleKeys.ALBUM_DETAIL]
+                ),
+            )
+        }
+        .distinctUntilChanged()
+
+    /**
+     * 保存某一页的封面风格。
+     */
+    suspend fun setCoverStyle(page: CoverStylePage, style: CoverStyle) {
+        val key = when (page) {
+            CoverStylePage.METADATA_EDITOR -> CoverStyleKeys.METADATA_EDITOR
+            CoverStylePage.ALBUM_DETAIL -> CoverStyleKeys.ALBUM_DETAIL
+        }
+        Timber.tag(TAG).d("setCoverStyle: ${page.name} = ${style.name}")
+        context.settingsDataStore.edit { preferences ->
+            preferences[key] = style.name
         }
     }
 

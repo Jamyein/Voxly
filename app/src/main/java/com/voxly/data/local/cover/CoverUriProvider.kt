@@ -37,8 +37,17 @@ class CoverUriProvider @Inject constructor(
         albumId: Long?,
         filePath: String? = null
     ): Uri? = withContext(Dispatchers.IO) {
+        val uri = resolveCoverUri(albumId, filePath)
+        // Remember "this file has no artwork" too: rows on the first screen then render their
+        // steady no-cover placeholder from the first frame instead of waiting out a second
+        // async resolution just to learn there is nothing to draw.
+        if (!filePath.isNullOrBlank()) rememberResolution(filePath, uri)
+        uri
+    }
+
+    private fun resolveCoverUri(albumId: Long?, filePath: String?): Uri? {
         if (!filePath.isNullOrBlank()) {
-            findFolderCoverCached(filePath)?.let { return@withContext it }
+            findFolderCoverCached(filePath)?.let { return it }
         }
 
         if (albumId != null && albumId > 0) {
@@ -53,15 +62,36 @@ class CoverUriProvider @Inject constructor(
                         }
                     }
                 }
-                return@withContext uri
+                return uri
             }
         }
 
         if (!filePath.isNullOrBlank()) {
-            extractEmbeddedCoverArt(filePath)?.let { return@withContext it }
+            extractEmbeddedCoverArt(filePath)?.let { return it }
         }
 
-        return@withContext null
+        return null
+    }
+
+    /**
+     * Cache-only, synchronous lookup that also distinguishes "resolved, no artwork" from
+     * "not resolved yet".
+     */
+    fun peekCover(albumId: Long?, filePath: String? = null): PeekResult {
+        peekCoverUri(albumId, filePath)?.let { return PeekResult.Found(it) }
+        if (!filePath.isNullOrBlank()) {
+            val knownMiss = synchronized(noCoverPaths) { noCoverPaths.containsKey(filePath) }
+            if (knownMiss) return PeekResult.None
+        }
+        return PeekResult.Unknown
+    }
+
+    sealed interface PeekResult {
+        data class Found(val uri: Uri) : PeekResult
+        /** Resolution completed and found no artwork for this file. */
+        data object None : PeekResult
+        /** Not looked up yet; the async resolver still has to run. */
+        data object Unknown : PeekResult
     }
 
     /**
@@ -150,6 +180,20 @@ class CoverUriProvider @Inject constructor(
         }
     }
 
+    private fun rememberResolution(filePath: String, uri: Uri?) {
+        synchronized(noCoverPaths) {
+            if (uri == null) {
+                noCoverPaths[filePath] = Unit
+                while (noCoverPaths.size > MAX_NO_COVER_CACHE) {
+                    val eldest = noCoverPaths.keys.firstOrNull() ?: break
+                    noCoverPaths.remove(eldest)
+                }
+            } else {
+                noCoverPaths.remove(filePath)
+            }
+        }
+    }
+
     fun getMediaStoreUri(albumId: Long): Uri? {
         if (albumId <= 0) return null
         val uri = ContentUris.withAppendedId(MEDIA_STORE_ALBUM_ART_URI, albumId)
@@ -230,6 +274,7 @@ class CoverUriProvider @Inject constructor(
         private const val MAX_FOLDER_COVER_CACHE = 5000
         private const val MAX_EMBEDDED_COVER_CACHE = 3000
         private const val MAX_ALBUM_ART_BY_PATH_CACHE = 5000
+        private const val MAX_NO_COVER_CACHE = 5000
 
         private val uriExistsCache = LinkedHashMap<Uri, Boolean>(MAX_URI_EXISTS_CACHE, 0.75f, true)
         private val folderCoverCache = LinkedHashMap<String, Uri?>(MAX_FOLDER_COVER_CACHE, 0.75f, true)
@@ -238,6 +283,9 @@ class CoverUriProvider @Inject constructor(
         // filePath → MediaStore album-art URI remembered when a row resolved it via getCoverUri.
         private val albumArtUriByPath =
             LinkedHashMap<String, Uri>(MAX_ALBUM_ART_BY_PATH_CACHE, 0.75f, true)
+        // filePath → resolved without artwork (negative cache so peekCover can answer None).
+        private val noCoverPaths =
+            LinkedHashMap<String, Unit>(MAX_NO_COVER_CACHE, 0.75f, true)
 
         /**
          * Global cache invalidation version counter.
@@ -259,6 +307,9 @@ class CoverUriProvider @Inject constructor(
             synchronized(albumArtUriByPath) {
                 albumArtUriByPath.clear()
             }
+            synchronized(noCoverPaths) {
+                noCoverPaths.clear()
+            }
             _cacheInvalidationVersion.value++
         }
 
@@ -271,6 +322,10 @@ class CoverUriProvider @Inject constructor(
             synchronized(albumArtUriByPath) {
                 albumArtUriByPath.values.removeAll { it == uri }
             }
+            // A negative entry may have been caused by this album having no artwork yet.
+            synchronized(noCoverPaths) {
+                noCoverPaths.clear()
+            }
             _cacheInvalidationVersion.value++
         }
 
@@ -281,6 +336,9 @@ class CoverUriProvider @Inject constructor(
         fun invalidateFilePath(filePath: String) {
             synchronized(embeddedCoverCache) {
                 embeddedCoverCache.remove(filePath)
+            }
+            synchronized(noCoverPaths) {
+                noCoverPaths.remove(filePath)
             }
             _cacheInvalidationVersion.value++
         }

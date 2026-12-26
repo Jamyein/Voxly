@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.voxly.data.local.SettingsDataStore
 import com.voxly.data.local.UiStateDataStore
+import com.voxly.domain.model.CoverShapeSettings
+import com.voxly.domain.model.CoverStyleSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -87,5 +89,25 @@ class LibrarySettingsViewModel @Inject constructor(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STATE_FLOW_TIMEOUT_MS),
             initialValue = setOf("&", "/", "\\")
+        )
+
+    /**
+     * 六页封面形状设置（导航根用于向所有页面提供 LocalCoverShapes）
+     */
+    val coverShapeSettings: StateFlow<CoverShapeSettings> = settingsDataStore.coverShapeSettings
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STATE_FLOW_TIMEOUT_MS),
+            initialValue = CoverShapeSettings()
+        )
+
+    /**
+     * 元数据编辑页 / 专辑详情页的封面风格（导航根用于向页面提供 LocalCoverShapes）
+     */
+    val coverStyleSettings: StateFlow<CoverStyleSettings> = settingsDataStore.coverStyleSettings
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STATE_FLOW_TIMEOUT_MS),
+            initialValue = CoverStyleSettings()
         )
 }

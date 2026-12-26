@@ -28,7 +28,19 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 sealed class LibraryChangeEvent {
     data class Global(
-        val strategy: RefreshStrategy = RefreshStrategy.LAZY
+        val strategy: RefreshStrategy = RefreshStrategy.LAZY,
+        /**
+         * True when this request should publish progress on the tracked scan
+         * flow ([LibraryRepository.scanProgress]). Merging keeps the flag when
+         * any contributing request wants progress.
+         */
+        val trackProgress: Boolean = false,
+        /**
+         * True when at least one trigger that does not want progress tracking
+         * also requested this scan. Lets a cancelled tracked request still run
+         * the untracked work it was merged with.
+         */
+        val untracked: Boolean = true
     ) : LibraryChangeEvent()
 
     data class Directory(
@@ -95,8 +107,17 @@ class LibraryDataHolder @Inject constructor() {
         }
     }
 
-    fun requestGlobalRefresh(strategy: RefreshStrategy = RefreshStrategy.LAZY) {
-        _changeEvents.tryEmit(LibraryChangeEvent.Global(strategy))
+    fun requestGlobalRefresh(
+        strategy: RefreshStrategy = RefreshStrategy.LAZY,
+        trackProgress: Boolean = false
+    ) {
+        _changeEvents.tryEmit(
+            LibraryChangeEvent.Global(
+                strategy = strategy,
+                trackProgress = trackProgress,
+                untracked = !trackProgress
+            )
+        )
     }
 
     /** Request an incremental scan of a single directory (merged by the consumer). */

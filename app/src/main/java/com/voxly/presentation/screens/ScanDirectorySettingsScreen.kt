@@ -27,7 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -38,6 +41,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -49,10 +53,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +67,9 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voxly.R
 import com.voxly.domain.model.WhitelistDirectory
+import com.voxly.domain.repository.LibraryScanPhase
+import com.voxly.domain.repository.LibraryScanState
+import com.voxly.domain.repository.LibraryScanSummary
 import com.voxly.domain.usecase.RebuildDatabaseState
 import com.voxly.presentation.components.SettingsRow
 import com.voxly.presentation.components.SettingsSection
@@ -72,11 +81,16 @@ import com.voxly.presentation.components.rememberRoleAccent
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.theme.VoxlyStyles
 import com.voxly.presentation.viewmodel.DirectoryManagementViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // Layout constants
 private val HorizontalPadding = 16.dp
 private val SectionSpacing = 28.dp
 private val CardSpacing = 8.dp
+
+/** How long the completion / failure state stays in the card before it hides. */
+private const val SCAN_RESULT_VISIBLE_MS = 1_500L
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -90,10 +104,38 @@ fun ScanDirectorySettingsScreen(
     val directories by viewModel.directories.collectAsStateWithLifecycle()
     val blacklistDirectories by viewModel.blacklistDirectories.collectAsStateWithLifecycle()
     val rebuildState by viewModel.rebuildState.collectAsStateWithLifecycle()
+    val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
 
     var showConfirmDialog by remember { mutableStateOf(false) }
     var showProgressDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // Scan finished / failed: keep the card's result visible briefly, announce
+    // the summary, then consume the terminal state back to Idle. The scan itself
+    // lives in the data layer, so this also fires when returning to the page
+    // after the scan finished while the user was elsewhere.
+    val completedScan = scanProgress as? LibraryScanState.Completed
+    LaunchedEffect(completedScan) {
+        if (completedScan != null) {
+            val message = scanCompletionMessage(context, completedScan.summary)
+            scope.launch { snackbarHostState.showSnackbar(message) }
+            delay(SCAN_RESULT_VISIBLE_MS)
+            viewModel.clearScanResult()
+        }
+    }
+    val failedScan = scanProgress as? LibraryScanState.Failed
+    LaunchedEffect(failedScan) {
+        if (failedScan != null) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.scan_failed_snackbar, failedScan.message)
+                )
+            }
+            delay(SCAN_RESULT_VISIBLE_MS)
+            viewModel.clearScanResult()
+        }
+    }
 
     LaunchedEffect(directories) {
         directories.forEach { directory ->
@@ -258,6 +300,14 @@ fun ScanDirectorySettingsScreen(
                             text = stringResource(R.string.add_whitelist_directory),
                             onClick = { folderPickerLauncher.launch(null) }
                         )
+                        val scanState = scanProgress
+                        if (scanState !is LibraryScanState.Idle) {
+                            Spacer(modifier = Modifier.height(CardSpacing))
+                            ScanProgressCard(
+                                state = scanState,
+                                onCancel = viewModel::cancelScan
+                            )
+                        }
                         Spacer(modifier = Modifier.height(CardSpacing))
                         if (directories.isEmpty()) {
                             EmptyDirectoriesState(
@@ -497,5 +547,247 @@ private fun RebuildDatabaseRow(
                 tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.6f)
             )
         }
+    }
+}
+
+/**
+ * Inline card shown under the whitelist add button for the scan started by
+ * adding a directory: indeterminate while the file total is unknown, then a
+ * determinate bar with phase / counts / current file, then a brief result.
+ */
+@Composable
+private fun ScanProgressCard(
+    state: LibraryScanState,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    ) {
+        when (state) {
+            is LibraryScanState.Running -> RunningScanContent(
+                state = state,
+                onCancel = onCancel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            )
+
+            is LibraryScanState.Completed -> ScanResultContent(
+                icon = Icons.Default.CheckCircle,
+                title = stringResource(R.string.scan_progress_completed_title),
+                detail = scanSummaryText(state.summary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            )
+
+            is LibraryScanState.Failed -> ScanResultContent(
+                icon = Icons.Default.ErrorOutline,
+                title = stringResource(R.string.scan_progress_failed_title),
+                detail = state.message,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            )
+
+            LibraryScanState.Idle -> Unit
+        }
+    }
+}
+
+@Composable
+private fun RunningScanContent(
+    state: LibraryScanState.Running,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fraction = state.fraction
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.scan_progress_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
+            if (fraction != null) {
+                Text(
+                    text = "${(fraction * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            FilledTonalIconButton(
+                onClick = onCancel,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.scan_progress_cancel),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        if (fraction != null) {
+            LinearWavyProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                wavelength = 20.dp
+            )
+        } else {
+            LinearWavyProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                wavelength = 20.dp
+            )
+        }
+        Text(
+            text = scanProgressDetail(state),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (state.phase == LibraryScanPhase.READING_METADATA && state.currentFile != null) {
+            Text(
+                text = state.currentFile.substringAfterLast('/').substringAfterLast('\\'),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScanResultContent(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun scanProgressDetail(state: LibraryScanState.Running): String {
+    val phaseLabel = stringResource(
+        when (state.phase) {
+            LibraryScanPhase.PREPARING -> R.string.scan_progress_phase_preparing
+            LibraryScanPhase.FINDING_FILES -> R.string.scan_progress_phase_finding
+            LibraryScanPhase.READING_METADATA -> R.string.scan_progress_phase_reading
+            LibraryScanPhase.SAVING -> R.string.scan_progress_phase_saving
+        }
+    )
+    return when (state.phase) {
+        LibraryScanPhase.FINDING_FILES -> if (state.totalDirectories > 0) {
+            stringResource(
+                R.string.scan_progress_detail_directories,
+                phaseLabel,
+                state.processedDirectories,
+                state.totalDirectories
+            )
+        } else {
+            phaseLabel
+        }
+
+        LibraryScanPhase.READING_METADATA -> when {
+            state.totalFiles != null -> stringResource(
+                R.string.scan_progress_detail_files,
+                phaseLabel,
+                state.processedFiles,
+                state.totalFiles
+            )
+
+            state.processedFiles > 0 -> stringResource(
+                R.string.scan_progress_detail_processed,
+                phaseLabel,
+                state.processedFiles
+            )
+
+            else -> phaseLabel
+        }
+
+        else -> phaseLabel
+    }
+}
+
+@Composable
+private fun scanSummaryText(summary: LibraryScanSummary): String =
+    if (summary.removedFiles > 0) {
+        stringResource(
+            R.string.scan_summary_counts_with_removed,
+            summary.addedFiles,
+            summary.updatedFiles,
+            summary.removedFiles,
+            summary.failedFiles
+        )
+    } else {
+        stringResource(
+            R.string.scan_summary_counts,
+            summary.addedFiles,
+            summary.updatedFiles,
+            summary.failedFiles
+        )
+    }
+
+private fun scanCompletionMessage(context: android.content.Context, summary: LibraryScanSummary): String {
+    val changed = summary.addedFiles + summary.updatedFiles + summary.removedFiles + summary.failedFiles
+    return when {
+        changed == 0 -> context.getString(R.string.scan_completed_snackbar_no_new)
+        summary.removedFiles > 0 -> context.getString(
+            R.string.scan_completed_snackbar_with_removed,
+            summary.addedFiles,
+            summary.updatedFiles,
+            summary.removedFiles,
+            summary.failedFiles
+        )
+
+        else -> context.getString(
+            R.string.scan_completed_snackbar,
+            summary.addedFiles,
+            summary.updatedFiles,
+            summary.failedFiles
+        )
     }
 }

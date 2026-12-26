@@ -570,6 +570,25 @@
     <string name="rebuild_completed_message">Rebuild complete! Scanned %1$d files in %2$.1f seconds</string>
     <string name="rebuild_error_message">Rebuild failed: %s</string>
 
+    <!-- Settings - Scan progress (after adding a whitelist directory) -->
+    <string name="scan_progress_title">Scanning music</string>
+    <string name="scan_progress_phase_preparing">Preparing to scan…</string>
+    <string name="scan_progress_phase_finding">Finding music files…</string>
+    <string name="scan_progress_phase_reading">Reading music info…</string>
+    <string name="scan_progress_phase_saving">Saving to library…</string>
+    <string name="scan_progress_detail_directories">%1$s · %2$d/%3$d folders</string>
+    <string name="scan_progress_detail_files">%1$s · %2$d/%3$d songs</string>
+    <string name="scan_progress_detail_processed">%1$s · %2$d songs processed</string>
+    <string name="scan_progress_cancel">Cancel scan</string>
+    <string name="scan_progress_completed_title">Scan complete</string>
+    <string name="scan_progress_failed_title">Scan failed</string>
+    <string name="scan_summary_counts">New %1$d · Updated %2$d · Failed %3$d</string>
+    <string name="scan_summary_counts_with_removed">New %1$d · Updated %2$d · Removed %3$d · Failed %4$d</string>
+    <string name="scan_completed_snackbar">Scan complete: %1$d new, %2$d updated, %3$d failed</string>
+    <string name="scan_completed_snackbar_with_removed">Scan complete: %1$d new, %2$d updated, %3$d removed, %4$d failed</string>
+    <string name="scan_completed_snackbar_no_new">Scan complete: no new music found</string>
+    <string name="scan_failed_snackbar">Scan failed: %1$s</string>
+
     <!-- Lyrics Poster -->
     <string name="share_lyrics_poster">Share Lyrics Poster</string>
     <string name="lyrics_poster_preview">Lyrics Poster Preview</string>
@@ -768,4 +787,23 @@
     <string name="album_layout_collection">Record shelf</string>
     <string name="album_layout_label">Album layout</string>
     <string name="alphabet_index_description">Alphabet index</string>
+    <string name="settings_section_cover_shape">Cover shapes</string>
+    <string name="settings_cover_shape_song_list">Song list</string>
+    <string name="settings_cover_shape_metadata_editor">Metadata editor</string>
+    <string name="settings_cover_shape_album_list">Album list</string>
+    <string name="settings_cover_shape_album_detail">Album detail</string>
+    <string name="settings_cover_shape_artist_list">Artist list</string>
+    <string name="settings_cover_shape_artist_detail">Artist detail</string>
+    <string name="settings_cover_shape_picker_title">Choose shape for %1$s</string>
+    <string name="settings_cover_shape_confirm">Confirm</string>
+    <string name="settings_cover_shape_entry_subtitle">Choose a cover shape for each page</string>
+    <string name="settings_cover_shape_subpage_summary">Pick a shape for each page below. All pages start from the same default: Square.</string>
+    <string name="settings_section_personalization">Personalization</string>
+    <string name="settings_personalization_entry_subtitle">Cover styles, shapes, and dynamic album color</string>
+    <string name="settings_personalization_section_cover">Covers</string>
+    <string name="settings_personalization_section_color">Color</string>
+    <string name="settings_cover_style_metadata_editor">Metadata editor cover</string>
+    <string name="settings_cover_style_album_detail">Album detail cover</string>
+    <string name="settings_cover_style_card">Shaped card</string>
+    <string name="settings_cover_style_immersive">Immersive cover</string>
 </resources>

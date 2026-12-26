@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voxly.domain.model.AudioFile
+import com.voxly.domain.model.CoverShapeSlot
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.CoverTransitionBridge
 import com.voxly.presentation.components.DefaultAlbumArtPlaceholder
@@ -46,10 +47,9 @@ import com.voxly.presentation.components.createAlbumCoverSharedElementKey
 
 import timber.log.Timber
 import com.voxly.presentation.theme.ExpressiveTypography
-import com.voxly.presentation.theme.rememberAvatarOverlayClip
+import com.voxly.presentation.theme.LocalCoverShapes
+import com.voxly.presentation.theme.rememberCoverShapeOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
-import com.voxly.presentation.theme.MaterialShapes
-import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
 
 /**
  * Hero 区域：杂志大字报风格
@@ -76,7 +76,7 @@ fun HeroSection(
     }
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
     val artistNameKey = createArtistNameSharedElementKey(artistName)
-    val avatarShape = MaterialShapes.Sunny.toShape()
+    val avatarShape = LocalCoverShapes.current[CoverShapeSlot.ARTIST_DETAIL].polygon.toShape()
     // 首帧复用列表头像已解码的 Painter，原图就绪后自动切换。
     val handoffPainter = remember(coverPath) { CoverTransitionBridge.takeSource(coverPath) }
     Column(
@@ -124,7 +124,11 @@ fun HeroSection(
                             .sharedElement(
                                 rememberSharedContentState(key = createArtistAvatarSharedElementKey(artistName)),
                                 animatedVisibilityScope = animatedVisibilityScope,
-                                clipInOverlayDuringTransition = rememberAvatarOverlayClip()
+                                clipInOverlayDuringTransition = rememberCoverShapeOverlayClip(
+                                    transition = animatedVisibilityScope.transition,
+                                    mySlot = CoverShapeSlot.ARTIST_DETAIL,
+                                    otherSlot = CoverShapeSlot.ARTIST_LIST,
+                                )
                             )
                     }
                 } else {
@@ -231,9 +235,11 @@ fun SongListItem(
 ) {
     val coverKey = createAlbumArtSharedElementKey(audioFile.path)
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
-    // 形状渐变只发生在 overlay（OverlayClip 逐帧裁剪）：pop 重入首帧即对端圆角方形，零门控；
-    // 本地渲染恒为稳态 Cookie（clip 在 sharedElement 外层，不进 overlay 录制）。
-    val settledCookieShape = MaterialShapes.Cookie9Sided.toShape()
+    // 形状渐变只发生在 overlay（OverlayClip 逐帧裁剪）：pop 重入首帧即对端（编辑器）
+    // 所选形状，零门控；本地渲染恒为稳态的本页所选形状（clip 在 sharedElement 外层，
+    // 不进 overlay 录制）。
+    val coverShapeSlot = CoverShapeSlot.ARTIST_DETAIL
+    val settledCookieShape = LocalCoverShapes.current[coverShapeSlot].polygon.toShape()
 
     ListItem(
         modifier = modifier.clickable(onClick = onClick),
@@ -244,7 +250,11 @@ fun SongListItem(
             Box(
                 modifier = if (canUseSharedTransition) {
                     val coverSharedState = with(sharedTransitionScope) { rememberSharedContentState(key = coverKey) }
-                    val morphClip = rememberCoverMorphOverlayClip(animatedVisibilityScope.transition, settled = 0f)
+                    val morphClip = rememberCoverShapeOverlayClip(
+                        transition = animatedVisibilityScope.transition,
+                        mySlot = coverShapeSlot,
+                        otherSlot = CoverShapeSlot.METADATA_EDITOR,
+                    )
                     with(sharedTransitionScope) {
                         Modifier
                             .size(48.dp)

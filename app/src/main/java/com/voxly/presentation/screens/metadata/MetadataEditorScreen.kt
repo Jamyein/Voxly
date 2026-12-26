@@ -14,6 +14,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SharedTransitionScope.SharedContentState
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.derivedStateOf
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
@@ -50,12 +53,16 @@ import androidx.compose.ui.Alignment
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -68,10 +75,12 @@ import com.voxly.R
 import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
 import com.voxly.data.local.cover.CoverPaletteVariants
 import com.voxly.data.local.saf.SafGrantType
+import com.voxly.domain.model.CoverShapeSlot
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.components.CoverTransitionBridge
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
+import com.voxly.presentation.theme.LocalCoverShapes
 import com.voxly.presentation.ui.bitmapToJpegBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -128,6 +137,8 @@ fun MetadataEditorScreen(
     coverTag: String? = null,
     sharedElementKey: String? = null,
     coverUri: String? = null,
+    /** 共享封面飞入的来源页面槽位（歌曲列表 / 艺术家详情歌曲行）；null = 无共享元素来源 */
+    coverShapeFrom: CoverShapeSlot? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -303,6 +314,8 @@ fun MetadataEditorScreen(
     MetadataEditorDynamicTheme(dynamicPalette = dynamicPalette) {
         val backgroundColor = MaterialTheme.colorScheme.background
         val onBackgroundColor = MaterialTheme.colorScheme.onBackground
+        // 封面风格由个性化设置决定：沉浸式时封面通栏贴顶，内容延伸到状态栏/顶栏后面
+        val immersiveCover = LocalCoverShapes.current.isImmersive(CoverShapeSlot.METADATA_EDITOR)
 
         CompositionLocalProvider(LocalLyricsScrolling provides lyricsScrolling) {
         Scaffold(
@@ -314,14 +327,18 @@ fun MetadataEditorScreen(
                 MetadataEditorTopAppBar(
                     onBack = handleNavigateBack,
                     onMoreOptions = { showMoreOptionsSheet = true },
-                    scrollBehavior = scrollBehavior
+                    scrollBehavior = scrollBehavior,
+                    immersive = immersiveCover
                 )
             }
         ) { innerPadding ->
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding()),
+                    .then(
+                        if (immersiveCover) Modifier
+                        else Modifier.padding(top = innerPadding.calculateTopPadding())
+                    ),
                 tonalElevation = 0.dp
             ) {
                 MetadataEditorScaffoldContent(
@@ -336,6 +353,7 @@ fun MetadataEditorScreen(
                 bottomPadding = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + 80.dp,
                 modifiedFields = modifiedFields,
                 coverTag = coverTag,
+                coverShapeFrom = coverShapeFrom,
                 hasUnsavedChanges = hasUnsavedChanges,
                 viewModel = viewModel,
                 onTitleChange = { viewModel.updateDebouncedTextField(MetadataField.TITLE, it) },
@@ -451,6 +469,7 @@ private fun MetadataEditorScaffoldContent(
     bottomPadding: androidx.compose.ui.unit.Dp,
     modifiedFields: Set<MetadataField>,
     coverTag: String?,
+    coverShapeFrom: CoverShapeSlot?,
     hasUnsavedChanges: Boolean,
     viewModel: MetadataEditorViewModel,
     onTitleChange: (String) -> Unit,
@@ -549,6 +568,7 @@ private fun MetadataEditorScaffoldContent(
                     bottomPadding = bottomPadding,
                     modifiedFields = modifiedFields,
                     coverTag = coverTag,
+                    coverShapeFrom = coverShapeFrom,
                     hasUnsavedChanges = hasUnsavedChanges,
                     viewModel = viewModel,
                     onTitleChange = onTitleChange,
@@ -620,6 +640,7 @@ private fun MetadataEditorContent(
     bottomPadding: androidx.compose.ui.unit.Dp,
     modifiedFields: Set<MetadataField>,
     coverTag: String?,
+    coverShapeFrom: CoverShapeSlot?,
     hasUnsavedChanges: Boolean,
     viewModel: MetadataEditorViewModel,
     onTitleChange: (String) -> Unit,
@@ -654,42 +675,16 @@ private fun MetadataEditorContent(
         derivedStateOf { scrollState.isScrollInProgress || scrollState.value > 0 }
     }
     val overlayClipViewport = remember { mutableStateOf(Rect.Zero) }
+    val immersiveCover = LocalCoverShapes.current.isImmersive(CoverShapeSlot.METADATA_EDITOR)
+    // 沉浸式内容面板上沿的 root-Y（px），供共享过渡的 overlay 裁剪：过渡全程封面都在面板之下
+    val sheetTopY = remember { mutableStateOf(0f) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned { overlayClipViewport.value = it.boundsInRoot() }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
-                .verticalScroll(scrollState)
-                .padding(
-                    start = 16.dp,
-                    top = 16.dp,
-                    end = 16.dp,
-                    bottom = 16.dp + bottomPadding
-                )
-        ) {
-            AlbumArtSection(
-                albumArt = editedMetadata?.albumArt ?: albumArt,
-                fallbackUri = coverFallbackUri,
-                onPickAlbumArt = if (successState != null) onPickAlbumArt else ({ }),
-                coverTag = coverTag,
-                onZoomAlbumArt = if (successState != null) onZoomAlbumArt else ({ }),
-                onRotateAlbumArt = if (successState != null) onRotateAlbumArt else ({ }),
-                onRemoveAlbumArt = if (successState != null) onRemoveAlbumArt else ({ }),
-                filePath = filePath,
-                formatLabel = successState?.audioFile?.format?.displayName,
-                displayedPainterState = displayedPainterState,
-                coverRemoved = coverRemoved,
-                overlayClipViewport = overlayClipViewport,
-                sharedContentState = sharedContentState,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedContentScope = animatedVisibilityScope
-            )
-            Spacer(modifier = Modifier.height(16.dp))
+        val fieldsContent: @Composable () -> Unit = {
             if (successState != null && editedMetadata != null) {
                 MetadataFieldsContent(
                     metadata = editedMetadata,
@@ -717,6 +712,99 @@ private fun MetadataEditorContent(
                 )
             } else if (showLoadingIndicator) {
                 LoadingIndicator()
+            }
+        }
+        if (immersiveCover) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 16.dp + bottomPadding)
+            ) {
+                AlbumArtSection(
+                    albumArt = editedMetadata?.albumArt ?: albumArt,
+                    fallbackUri = coverFallbackUri,
+                    onPickAlbumArt = if (successState != null) onPickAlbumArt else ({ }),
+                    coverTag = coverTag,
+                    onZoomAlbumArt = if (successState != null) onZoomAlbumArt else ({ }),
+                    onRotateAlbumArt = if (successState != null) onRotateAlbumArt else ({ }),
+                    onRemoveAlbumArt = if (successState != null) onRemoveAlbumArt else ({ }),
+                    filePath = filePath,
+                    formatLabel = successState?.audioFile?.format?.displayName,
+                    displayedPainterState = displayedPainterState,
+                    coverRemoved = coverRemoved,
+                    // 沉浸式封面贴顶铺到顶栏后面：overlay 不再按旧顶栏位置视口裁剪
+                    overlayClipViewport = null,
+                    sharedContentState = sharedContentState,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedContentScope = animatedVisibilityScope,
+                    coverShapeFrom = coverShapeFrom,
+                    sheetCutTopY = sheetTopY,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                // 沉浸式：内容面板顶部 28dp 圆角，向上叠压封面底部 28dp，形成明确的分层边界
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = (-28).dp)
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .onGloballyPositioned {
+                            sheetTopY.value = it.boundsInRoot().top
+                        }
+                        // 面板叠压封面底部 28dp：吸收落在面板空白处的点击，避免穿透到封面
+                        // 的「选择专辑封面」点击区（不拦截滑动手势，滚动照常）
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .padding(top = 20.dp)
+                ) {
+                    MetadataFilePill(
+                        filePath = filePath,
+                        formatLabel = successState?.audioFile?.format?.displayName,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        fieldsContent()
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(scrollState)
+                    .padding(
+                        start = 16.dp,
+                        top = 16.dp,
+                        end = 16.dp,
+                        bottom = 16.dp + bottomPadding
+                    )
+            ) {
+                AlbumArtSection(
+                    albumArt = editedMetadata?.albumArt ?: albumArt,
+                    fallbackUri = coverFallbackUri,
+                    onPickAlbumArt = if (successState != null) onPickAlbumArt else ({ }),
+                    coverTag = coverTag,
+                    onZoomAlbumArt = if (successState != null) onZoomAlbumArt else ({ }),
+                    onRotateAlbumArt = if (successState != null) onRotateAlbumArt else ({ }),
+                    onRemoveAlbumArt = if (successState != null) onRemoveAlbumArt else ({ }),
+                    filePath = filePath,
+                    formatLabel = successState?.audioFile?.format?.displayName,
+                    displayedPainterState = displayedPainterState,
+                    coverRemoved = coverRemoved,
+                    overlayClipViewport = overlayClipViewport,
+                    sharedContentState = sharedContentState,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedContentScope = animatedVisibilityScope,
+                    coverShapeFrom = coverShapeFrom,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                fieldsContent()
             }
         }
 
@@ -1031,13 +1119,73 @@ private fun MetadataEditorTopAppBar(
     onBack: () -> Unit,
     onMoreOptions: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior? = null,
+    immersive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    if (immersive) {
+        // 沉浸式封面：顶栏透明叠加在通栏封面上；顶部黑色渐变 + 白色图标/标题保证可读性
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.50f),
+                            Color.Black.copy(alpha = 0.22f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        ) {
+            TopAppBar(
+                title = { },
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White,
+                    actionIconContentColor = Color.White
+                ),
+                navigationIcon = {
+                    FilledTonalIconButton(
+                        onClick = onBack,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = Color.Black.copy(alpha = 0.35f),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back)
+                        )
+                    }
+                },
+                actions = {
+                    // 与返回按钮一致：圆形（FilledTonalIconButton）半透明深色底 + 白色图标
+                    FilledTonalIconButton(
+                        onClick = onMoreOptions,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = Color.Black.copy(alpha = 0.35f),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.cd_more_options),
+                        )
+                    }
+                }
+            )
+        }
+        return
+    }
+
     // The editor's content sits on a Surface (surface/onSurface tokens), and this bar may be
     // rendered while the dynamic cover palette is active. Use the same surface token for both
     // the rest and scrolled states so the bar always matches the content background exactly.
     TopAppBar(
-        title = { Text(stringResource(R.string.edit_metadata)) },
+        title = { },
         scrollBehavior = scrollBehavior,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1055,7 +1203,8 @@ private fun MetadataEditorTopAppBar(
             }
         },
         actions = {
-            IconButton(onClick = onMoreOptions) {
+            // 与返回按钮一致：同为圆形 tonal 图标按钮
+            FilledTonalIconButton(onClick = onMoreOptions) {
                 Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.cd_more_options))
             }
         }

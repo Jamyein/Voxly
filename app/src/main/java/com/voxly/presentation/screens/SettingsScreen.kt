@@ -320,6 +320,7 @@ private fun SearchLimitRow(
 @Composable
 fun SettingsScreen(
     onNavigateBack: () -> Unit = {},
+    onNavigateToPersonalization: () -> Unit = {},
     onNavigateToDirectoryManagement: () -> Unit = {},
     onNavigateToSourceSettings: () -> Unit = {},
     onNavigateToScanDirectorySettings: () -> Unit = {},
@@ -372,12 +373,11 @@ fun SettingsScreen(
             AppearanceSettingsSection(
                 themeMode = uiState.themeMode,
                 dynamicColors = uiState.dynamicColors,
-                metadataEditorDynamicAlbumColor = uiState.metadataEditorDynamicAlbumColor,
                 savedLanguageTag = effectiveLanguageTag,
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetDynamicColors = viewModel::setDynamicColors,
-                onSetMetadataEditorDynamicAlbumColor = viewModel::setMetadataEditorDynamicAlbumColor,
                 onSetLanguage = viewModel::setLanguage,
+                onNavigateToPersonalization = onNavigateToPersonalization,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -470,12 +470,11 @@ fun SettingsScreen(
 private fun AppearanceSettingsSection(
     themeMode: String,
     dynamicColors: Boolean,
-    metadataEditorDynamicAlbumColor: Boolean,
     savedLanguageTag: String?,
     onSetThemeMode: (String) -> Unit,
     onSetDynamicColors: (Boolean) -> Unit,
-    onSetMetadataEditorDynamicAlbumColor: (Boolean) -> Unit,
     onSetLanguage: (String?) -> Unit,
+    onNavigateToPersonalization: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val languageOptions = remember {
@@ -507,15 +506,6 @@ private fun AppearanceSettingsSection(
         )
 
         SettingsRow(
-            title = stringResource(R.string.settings_metadata_editor_dynamic_album_color),
-            subtitle = stringResource(R.string.settings_metadata_editor_dynamic_album_color_subtitle),
-            checked = metadataEditorDynamicAlbumColor,
-            onCheckedChange = onSetMetadataEditorDynamicAlbumColor,
-            index = 1,
-            count = 3
-        )
-
-        SettingsRow(
             title = stringResource(R.string.settings_language),
             subtitle = stringResource(currentLanguageOption.labelResId),
             options = languageOptions.map { option ->
@@ -527,6 +517,14 @@ private fun AppearanceSettingsSection(
             selectedValue = currentLanguageOption.languageTag,
             onSelected = onSetLanguage,
             asDropdown = true,
+            index = 1,
+            count = 3
+        )
+
+        SettingsRow(
+            title = stringResource(R.string.settings_section_personalization),
+            subtitle = stringResource(R.string.settings_personalization_entry_subtitle),
+            onClick = onNavigateToPersonalization,
             index = 2,
             count = 3
         )
@@ -607,7 +605,7 @@ private fun ScanningSettingsSection(
             },
             selectedValue = scanMode,
             onSelected = onSetScanMode,
-            iconOnly = true,
+            asDropdown = true,
             index = 4,
             count = 6
         )
@@ -678,6 +676,7 @@ private fun OnlineSettingsSection(
             options = searchLimitSegmentedOptions,
             selectedValue = onlineSearchLimit,
             onSelected = onSetOnlineSearchLimit,
+            asDropdown = true,
             index = 2,
             count = 3
         )

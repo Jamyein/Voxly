@@ -67,8 +67,8 @@ import com.voxly.presentation.components.VoxlyTopAppBar
 import com.voxly.presentation.components.animateExpand
 import com.voxly.presentation.components.chainNestedScrollConnections
 import com.voxly.presentation.components.indexbar.AlphabetIndex
-import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
 import com.voxly.presentation.components.indexbar.LazyVerticalGridAlphabetIndexBar
+import com.voxly.presentation.components.indexbar.alphabetIndexContentPadding
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
 import com.voxly.presentation.components.AlbumArtImage
@@ -83,10 +83,11 @@ import com.voxly.presentation.viewmodel.ScrollPosition
 private val AlbumGridMinCellWidth = 160.dp
 
 /**
- * Narrower minimum used while the A–Z index bar reserves its trailing strip: keeps two
- * columns on 360dp-wide phones (available width 304dp) instead of collapsing to one.
+ * Narrower minimum used while the A–Z index bar owns the trailing 20dp strip: keeps two
+ * columns on 360dp-wide phones (available width 328dp, 158dp per card) instead of
+ * collapsing to one, while cards stay close to their original size.
  */
-private val AlbumGridMinCellWidthWithIndex = 144.dp
+private val AlbumGridMinCellWidthWithIndex = 156.dp
 
 /** 顶栏单按钮布局切换：图标/描述指向下一个布局，点击在网格与唱片集之间切换。 */
 @Composable
@@ -427,7 +428,7 @@ internal fun AlbumTabContent(
                     ),
                    modifier = Modifier.fillMaxSize(),
                    contentPadding = libraryContentPadding(
-                       end = if (isNameSort) 12.dp + AlphabetIndexBarWidth else 12.dp
+                       end = if (isNameSort) alphabetIndexContentPadding() else 12.dp
                    ),
                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)

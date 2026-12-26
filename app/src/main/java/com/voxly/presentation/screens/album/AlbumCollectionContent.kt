@@ -56,12 +56,12 @@ import com.voxly.presentation.components.createAlbumCoverSharedElementKey
 import com.voxly.presentation.components.createAlbumTitleSharedElementKey
 import com.voxly.presentation.components.createAlbumArtistTextSharedElementKey
 import com.voxly.presentation.components.indexbar.AlphabetIndex
-import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
 import com.voxly.presentation.components.indexbar.LazyVerticalGridAlphabetIndexBar
+import com.voxly.presentation.components.indexbar.alphabetIndexContentPadding
 import com.voxly.presentation.components.libraryContentPadding
 import com.voxly.presentation.components.scrollbar.LazyVerticalGridScrollbar
 import com.voxly.presentation.theme.LocalReducedMotion
-import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
+import com.voxly.presentation.theme.rememberRoundedRectOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.viewmodel.ScrollPosition
 import kotlinx.coroutines.launch
@@ -146,7 +146,7 @@ internal fun AlbumCollectionContent(
             columns = GridCells.Fixed(1),
             modifier = Modifier.fillMaxSize(),
             contentPadding = libraryContentPadding(
-                end = if (isNameSort) 12.dp + AlphabetIndexBarWidth else 12.dp
+                end = if (isNameSort) alphabetIndexContentPadding() else 12.dp
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -239,13 +239,10 @@ private fun AlbumSpineItem(
         createAlbumArtistTextSharedElementKey(album.name, album.albumArtist)
     }
     val canShare = sharedTransitionScope != null && animatedVisibilityScope != null
+    // 唱片集（书脊）样式保持条形，不跟随「专辑列表」的形状设置；过渡时书脊端是固定
+    // 圆角矩形，按约定退化为目标端形状裁剪（overlay 只裁进入端）。
     val cornerClip = if (canShare) {
-        rememberCornerMorphOverlayClip(
-            transition = animatedVisibilityScope.transition,
-            settledCornerDp = SpineCorner.value,
-            targetCornerDp = 28f,
-            useLocalClip = false
-        )
+        rememberRoundedRectOverlayClip(SpineCorner)
     } else null
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {

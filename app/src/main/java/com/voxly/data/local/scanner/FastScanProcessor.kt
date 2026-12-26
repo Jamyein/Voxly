@@ -5,6 +5,7 @@ import com.voxly.data.local.metadata.lightweight.LightweightMetadataParser
 import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.AudioMetadata
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -17,6 +18,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -43,10 +45,19 @@ class FastScanProcessor @Inject constructor(
      * lightweight parser returns a non-null value.
      *
      * Processes files in parallel with configurable concurrency to speed up scanning.
+     *
+     * @param onFileProcessed invoked after every file attempt with the
+     *   cumulative processed count, for scan progress. Called from IO workers,
+     *   so it must be thread-safe.
      */
-    suspend fun enrichAll(audioFiles: List<AudioFile>, maxConcurrency: Int = 16): List<AudioFile> =
+    suspend fun enrichAll(
+        audioFiles: List<AudioFile>,
+        maxConcurrency: Int = 16,
+        onFileProcessed: ((processed: Int, path: String) -> Unit)? = null
+    ): List<AudioFile> =
         coroutineScope {
             val semaphore = Semaphore(maxConcurrency)
+            val processed = AtomicInteger(0)
             audioFiles
                 .map { audioFile ->
                     async(Dispatchers.IO) {
@@ -94,9 +105,13 @@ class FastScanProcessor @Inject constructor(
                                         composer = lightweightResult?.metadata?.composer ?: audioFile.metadata.composer
                                     )
                                 )
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 Timber.w(TAG, "Fast scan enrichment failed: ${audioFile.path}", e)
                                 audioFile
+                            } finally {
+                                onFileProcessed?.invoke(processed.incrementAndGet(), audioFile.path)
                             }
                         }
                     }

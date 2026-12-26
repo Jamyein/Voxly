@@ -9,13 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import coil3.imageLoader
-import coil3.request.ImageRequest
-import coil3.size.Precision
-import coil3.size.Size
 import com.voxly.data.local.cover.CoverUriProvider
-import com.voxly.presentation.components.AlbumCoverDecodeSize
 import kotlinx.coroutines.delay
 
 private const val PRELOAD_AHEAD_DEFAULT = 5
@@ -98,12 +93,7 @@ private fun CoverPreloader(
                     val coverUri = coverUriProvider.getCoverUri(albumId, path)
                     if (coverUri != null) {
                         imageLoader.enqueue(
-                            ImageRequest.Builder(platformContext)
-                                .data(coverUri)
-                                .size(Size(preloadSizePx, preloadSizePx))
-                                .precision(Precision.INEXACT)
-                                .memoryCacheKey(coverUri.toString())
-                                .build()
+                            coverImageRequest(platformContext, coverUri, preloadSizePx)
                         )
                     }
                 }

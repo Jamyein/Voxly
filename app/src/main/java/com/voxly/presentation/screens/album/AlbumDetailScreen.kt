@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -39,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,6 +58,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -64,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.voxly.R
 import com.voxly.core.util.Constants
 import com.voxly.core.util.MEDIA_STORE_ALBUM_ART_URI
+import com.voxly.domain.model.CoverShapeSlot
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.AlbumCoverDecodeSize
 import com.voxly.presentation.components.CoverTransitionBridge
@@ -77,8 +83,9 @@ import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import com.voxly.presentation.components.navBarsBottomInset
 import com.voxly.presentation.components.openMetadataFor
 import com.voxly.presentation.viewmodel.AlbumDetailViewModel
+import com.voxly.presentation.theme.LocalCoverShapes
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
-import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
+import com.voxly.presentation.theme.rememberCoverShapeOverlayClip
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.screens.album.formatBitrate
 import com.voxly.presentation.screens.album.formatSampleRate
@@ -152,6 +159,12 @@ fun AlbumDetailScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val listState = rememberLazyListState()
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 封面风格：沉浸式时封面通栏贴顶（不套用形状、不做形状形变、无阴影/视差）
+    val coverConfig = LocalCoverShapes.current
+    val immersiveCover = coverConfig.isImmersive(CoverShapeSlot.ALBUM_DETAIL)
+    // 沉浸式内容面板上沿的 root-Y（px），供共享过渡的 overlay 裁剪：过渡全程封面都在面板之下
+    // （页面过渡对这两页是纯 fade，内容位置在过渡期间不变，所以上沿位置稳定）。
+    val immersiveSheetTopY = remember { mutableStateOf(0f) }
 
     VoxlyScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -168,14 +181,21 @@ fun AlbumDetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            dominantColor?.copy(alpha = 0.25f)
-                                ?: MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.surface
+                .then(
+                    if (immersiveCover) {
+                        // 沉浸式：封面下方的内容面板为 surface 全幅卡片，页面底色直接用 surface
+                        Modifier.background(MaterialTheme.colorScheme.surface)
+                    } else {
+                        Modifier.background(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    dominantColor?.copy(alpha = 0.25f)
+                                        ?: MaterialTheme.colorScheme.surface,
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
                         )
-                    )
+                    }
                 )
         ) {
             LazyColumn(
@@ -184,8 +204,8 @@ fun AlbumDetailScreen(
                 contentPadding = PaddingValues(
                     top = 0.dp,
                     bottom = 12.dp + navBarsBottomInset(),
-                    start = 12.dp,
-                    end = 12.dp
+                    start = if (immersiveCover) 0.dp else 12.dp,
+                    end = if (immersiveCover) 0.dp else 12.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -198,7 +218,7 @@ fun AlbumDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationY = if (listState.firstVisibleItemIndex == 0) {
+                                translationY = if (!immersiveCover && listState.firstVisibleItemIndex == 0) {
                                     -listState.firstVisibleItemScrollOffset * 0.3f
                                 } else {
                                     0f
@@ -207,8 +227,10 @@ fun AlbumDetailScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        // Push cover down to ~30% of screen height
-                        Spacer(modifier = Modifier.height(statusBarHeight + 120.dp))
+                        // Push cover down to ~30% of screen height（沉浸式封面从屏幕顶部贴边开始）
+                        if (!immersiveCover) {
+                            Spacer(modifier = Modifier.height(statusBarHeight + 120.dp))
+                        }
                         
                         // Cover image - 1:1 square with large rounded corners
                         val firstFile = files.firstOrNull()
@@ -225,7 +247,16 @@ fun AlbumDetailScreen(
                                 )
                             } else null
                         }
-                        val settledCoverShape = RoundedCornerShape(28.dp)
+                        // 专辑详情大封面：形状卡片模式跟随所选 Material 形状；沉浸式为直角通栏
+                        val settledCoverShape = coverConfig
+                            .polygonFor(CoverShapeSlot.ALBUM_DETAIL)
+                            .toShape()
+                        // 沉浸式通栏封面按屏幕宽度解码，避免 240dp 位图被上采样发虚
+                        val coverDecodeSize = if (immersiveCover) {
+                            LocalConfiguration.current.screenWidthDp.dp.coerceAtLeast(AlbumCoverDecodeSize)
+                        } else {
+                            AlbumCoverDecodeSize
+                        }
                         var coverImageLoaded by remember(
                             coverPath,
                             firstFile?.path,
@@ -253,9 +284,15 @@ fun AlbumDetailScreen(
                             CoverTransitionBridge.takeSource(initialCoverPath)
                         }
                         Box(
-                            modifier = Modifier
-                                .size(AlbumCoverDecodeSize)
-                                .aspectRatio(1f)
+                            modifier = if (immersiveCover) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                            } else {
+                                Modifier
+                                    .size(AlbumCoverDecodeSize)
+                                    .aspectRatio(1f)
+                            }
                         ) {
                             // Keep the detail-only shadow outside the shared element. The fade is
                             // read inside graphicsLayer, so it only invalidates the layer.
@@ -264,7 +301,7 @@ fun AlbumDetailScreen(
                                     .matchParentSize()
                                     .graphicsLayer {
                                         shape = settledCoverShape
-                                        shadowElevation = 8.dp.toPx() * shadowProgress.value
+                                        shadowElevation = if (immersiveCover) 0f else 8.dp.toPx() * shadowProgress.value
                                         ambientShadowColor = shadowAmbient
                                         spotShadowColor = shadowSpot
                                     }
@@ -275,13 +312,13 @@ fun AlbumDetailScreen(
                                     .clip(settledCoverShape)
                                     .then(
                                         if (canUseSharedTransition) {
-                                            // The detail endpoint owns the inverse 28→12 morph. The
-                                            // row-local clip is 12→28, so it must not be reused here.
-                                            val detailCoverClip = rememberCornerMorphOverlayClip(
+                                            // 详情端是「列表形状 → 本页形状」的进入端：overlay 用它
+                                            // 自己的 OverlayClip 从列表页所选形状形变到本页所选形状。
+                                            val detailCoverClip = rememberCoverShapeOverlayClip(
                                                 transition = animatedVisibilityScope.transition,
-                                                settledCornerDp = 28f,
-                                                targetCornerDp = 12f,
-                                                useLocalClip = false,
+                                                mySlot = CoverShapeSlot.ALBUM_DETAIL,
+                                                otherSlot = CoverShapeSlot.ALBUM_LIST,
+                                                sheetCutTopY = if (immersiveCover) immersiveSheetTopY else null,
                                             )
                                             with(sharedTransitionScope) {
                                                 Modifier.sharedElement(
@@ -299,7 +336,7 @@ fun AlbumDetailScreen(
                                     albumId = (firstFile?.coverAlbumId).takeIf { it != null && it > 0 }
                                         ?: initialCoverAlbumId,
                                     contentDescription = stringResource(R.string.album_cover),
-                                    size = AlbumCoverDecodeSize,
+                                    size = coverDecodeSize,
                                     modifier = Modifier.fillMaxSize(),
                                     preResolvedUri = quickCoverUri,
                                     // No clipShape here: the outer .clip(settledCoverShape) already shapes
@@ -324,8 +361,28 @@ fun AlbumDetailScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(24.dp))
+                        if (!immersiveCover) {
+                            Spacer(modifier = Modifier.height(24.dp))
+                        }
 
+                        // 沉浸式：内容面板顶部 28dp 圆角，向上叠压封面底部 28dp；
+                        // 接缝因此变成有意的卡片圆角边界（形状卡片模式无面板装饰）
+                        Column(
+                            modifier = if (immersiveCover) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .offset(y = (-28).dp)
+                                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .onGloballyPositioned {
+                                        immersiveSheetTopY.value = it.boundsInRoot().top
+                                    }
+                                    .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp)
+                            } else {
+                                Modifier.fillMaxWidth()
+                            },
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                         // Album name
                         Text(
                             text = albumDisplayName(albumNameState),
@@ -333,7 +390,7 @@ fun AlbumDetailScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = if (canUseSharedTransition) {
+                            modifier = (if (canUseSharedTransition) {
                                 with(sharedTransitionScope) {
                                     Modifier.sharedElement(
                                         rememberSharedContentState(key = albumTitleKey),
@@ -341,7 +398,7 @@ fun AlbumDetailScreen(
                                         boundsTransform = rememberSharedElementBoundsTransform(),
                                     )
                                 }
-                            } else Modifier
+                            } else Modifier)
                         )
 
                         Spacer(modifier = Modifier.height(4.dp))
@@ -354,7 +411,7 @@ fun AlbumDetailScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = if (canUseSharedTransition) {
+                            modifier = (if (canUseSharedTransition) {
                                 with(sharedTransitionScope) {
                                     Modifier.sharedElement(
                                         rememberSharedContentState(key = albumArtistKey),
@@ -362,7 +419,7 @@ fun AlbumDetailScreen(
                                         boundsTransform = rememberSharedElementBoundsTransform(),
                                     )
                                 }
-                            } else Modifier
+                            } else Modifier)
                         )
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -432,6 +489,7 @@ fun AlbumDetailScreen(
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
+                        } // closes immersive info panel / plain info column
                     }
                 }
 
@@ -445,7 +503,9 @@ fun AlbumDetailScreen(
                         SectionTitle(
                             title = "Disc $discNumber",
                             icon = AppIcon.PlaylistAdd,
-                            modifier = Modifier.padding(bottom = 4.dp)
+                            modifier = Modifier
+                                .padding(bottom = 4.dp)
+                                .then(if (immersiveCover) Modifier.padding(horizontal = 12.dp) else Modifier)
                         )
                     }
 
@@ -505,7 +565,9 @@ fun AlbumDetailScreen(
                                     maxLines = 1
                                 )
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (immersiveCover) Modifier.padding(horizontal = 12.dp) else Modifier)
                         )
                     }
 

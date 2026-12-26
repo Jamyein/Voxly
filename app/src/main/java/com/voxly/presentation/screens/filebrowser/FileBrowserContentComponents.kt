@@ -19,8 +19,11 @@ import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
 import androidx.compose.foundation.style.rememberUpdatedStyleState
 import androidx.compose.foundation.style.styleable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,6 +106,7 @@ fun DirectoryOverviewContent(
     directories: List<WhitelistDirectory>,
     directoryFiles: Map<String, List<AudioFile>>,
     onOpenDirectory: (String, String) -> Unit,
+    onPrewarmDirectory: (String) -> Unit = {},
     isRefreshing: Boolean,
     isInitialLoad: Boolean = false,
     onRefresh: () -> Unit,
@@ -178,9 +182,40 @@ fun DirectoryOverviewContent(
                             }
                         }
                     }
+                    // Warm the first screen of every visible folder's song list while the user is
+                    // still browsing tiles: opening one then paints covers on the first frame.
+                    DirectoryCoverPrewarmer(
+                        gridState = gridState,
+                        directories = directories,
+                        onPrewarmDirectory = onPrewarmDirectory
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DirectoryCoverPrewarmer(
+    gridState: LazyGridState,
+    directories: List<WhitelistDirectory>,
+    onPrewarmDirectory: (String) -> Unit
+) {
+    val visibleDirectoryUris by remember(gridState, directories) {
+        derivedStateOf {
+            val visible = gridState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) {
+                emptyList()
+            } else {
+                val start = visible.first().index.coerceIn(0, directories.size)
+                val end = (visible.last().index + 1).coerceIn(start, directories.size)
+                directories.subList(start, end).map { it.uri }
+            }
+        }
+    }
+    val currentOnPrewarm by rememberUpdatedState(onPrewarmDirectory)
+    LaunchedEffect(visibleDirectoryUris) {
+        visibleDirectoryUris.forEach { currentOnPrewarm(it) }
     }
 }
 

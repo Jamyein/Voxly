@@ -20,14 +20,13 @@ import com.voxly.data.local.DirFileSortOption
 import com.voxly.data.local.FileSortOption
 import com.voxly.domain.model.AudioFile
 import com.voxly.presentation.components.indexbar.AlphabetIndex
-import com.voxly.presentation.components.indexbar.AlphabetIndexBarWidth
 import com.voxly.presentation.components.indexbar.LazyColumnAlphabetIndexBar
+import com.voxly.presentation.components.indexbar.alphabetIndexContentPadding
 import com.voxly.presentation.components.scrollbar.LazyColumnScrollbar
 import com.voxly.presentation.components.AudioFileStandardRow
 import com.voxly.presentation.components.LazyListCoverPreloader
 import com.voxly.presentation.components.AudioFileStandardRowCompact
 import com.voxly.presentation.components.AudioFileAction
-import com.voxly.presentation.components.AudioFileStandardRowWithMenu
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
 
 
@@ -61,32 +60,27 @@ internal fun AudioFileItem(
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = animatedVisibilityScope
         )
-    } else if (showActions) {
-        AudioFileStandardRowWithMenu(
-            audioFile = audioFile,
-            isSelected = isSelected,
-            onClick = onClick,
-            onLongClick = onLongClick,
-            sharedElementKey = sharedElementKey,
-            onAction = { action ->
-                when (action) {
-                    is AudioFileAction.EditMetadata -> onEditMetadata()
-                    is AudioFileAction.Rename -> onRename()
-                    is AudioFileAction.Delete -> onDelete()
-                    is AudioFileAction.FetchOnlineMetadata -> onFetchOnlineMetadata()
-                    is AudioFileAction.FixMetadata -> onFixMetadata()
-                }
-            },
-            modifier = modifier,
-            sharedTransitionScope = sharedTransitionScope,
-            animatedVisibilityScope = animatedVisibilityScope
-        )
     } else {
+        // One stable call site for the full row: selection mode only turns the trailing action
+        // menu off. Branching to a separate wrapper composable here would dispose and recreate the
+        // whole row (and its cover painter, shared-element state and remembered layout) on every
+        // selection enter/exit, which showed up as a one-frame flash across the list.
         AudioFileStandardRow(
             audioFile = audioFile,
             isSelected = isSelected,
             onClick = onClick,
             onLongClick = onLongClick,
+            onAction = if (showActions) {
+                { action ->
+                    when (action) {
+                        is AudioFileAction.EditMetadata -> onEditMetadata()
+                        is AudioFileAction.Rename -> onRename()
+                        is AudioFileAction.Delete -> onDelete()
+                        is AudioFileAction.FetchOnlineMetadata -> onFetchOnlineMetadata()
+                        is AudioFileAction.FixMetadata -> onFixMetadata()
+                    }
+                }
+            } else null,
             sharedElementKey = sharedElementKey,
             modifier = modifier,
             sharedTransitionScope = sharedTransitionScope,
@@ -121,7 +115,12 @@ internal fun AudioFileList(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
-    val isSelectionMode = selectedFilesState.value.isNotEmpty()
+    // Only flips on enter/exit, not on every selected-count change: rows already observe their own
+    // membership through derivedStateOf, so the list itself doesn't need to recompose while
+    // ticking items on and off in selection mode.
+    val isSelectionMode by remember(selectedFilesState) {
+        derivedStateOf { selectedFilesState.value.isNotEmpty() }
+    }
 
     LazyColumn(
         modifier = modifier,
@@ -205,7 +204,7 @@ internal fun AudioFileListWithIndexer(
             listState = listState,
             selectedFilesState = selectedFilesState,
             modifier = modifier,
-            contentEndPadding = if (isNameSort) 8.dp + AlphabetIndexBarWidth else 8.dp,
+            contentEndPadding = if (isNameSort) alphabetIndexContentPadding(8.dp) else 8.dp,
             onFileClick = onFileClick,
             onFileLongClick = onFileLongClick,
             onEditFileMetadata = onEditFileMetadata,

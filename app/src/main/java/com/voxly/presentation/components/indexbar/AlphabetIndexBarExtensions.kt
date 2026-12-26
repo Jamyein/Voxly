@@ -10,8 +10,8 @@ import com.voxly.presentation.components.scrollbar.LazyListScrollbarState
 
 /**
  * Creates an A–Z index bar for a LazyColumn. Use it as a sibling composable to the list
- * inside a Box, aligned to the trailing edge, and reserve [AlphabetIndexBarWidth] of extra
- * trailing content padding so the letters never cover list content.
+ * inside a Box, aligned to the trailing edge, and end the list's content at
+ * [alphabetIndexContentPadding] so the letters never cover list content.
  */
 @Composable
 fun LazyColumnAlphabetIndexBar(
@@ -29,8 +29,8 @@ fun LazyColumnAlphabetIndexBar(
 
 /**
  * Creates an A–Z index bar for a LazyVerticalGrid. Use it as a sibling composable to the
- * grid inside a Box, aligned to the trailing edge, and reserve [AlphabetIndexBarWidth] of
- * extra trailing content padding so the letters never cover grid content.
+ * grid inside a Box, aligned to the trailing edge, and end the grid's content at
+ * [alphabetIndexContentPadding] so the letters never cover grid content.
  */
 @Composable
 fun LazyVerticalGridAlphabetIndexBar(

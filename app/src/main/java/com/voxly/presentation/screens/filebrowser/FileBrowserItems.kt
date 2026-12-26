@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.voxly.R
+import com.voxly.domain.model.CoverShapeSlot
 import com.voxly.domain.model.AlbumGroup
 import com.voxly.domain.model.ArtistGroup
 import com.voxly.presentation.components.AlbumArtImage
@@ -58,8 +59,8 @@ import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
 import com.voxly.presentation.screens.album.albumDisplayName
 import com.voxly.presentation.screens.album.getAlbumDisplayYearString
-import com.voxly.presentation.theme.MaterialShapes
-import com.voxly.presentation.theme.rememberCornerMorphOverlayClip
+import com.voxly.presentation.theme.LocalCoverShapes
+import com.voxly.presentation.theme.rememberCoverShapeOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.theme.VoxlyStyles
 import timber.log.Timber
@@ -90,6 +91,7 @@ internal fun AlbumListItem(
     album: AlbumGroup,
     onClick: () -> Unit
 ) {
+    val coverShape = LocalCoverShapes.current[CoverShapeSlot.ALBUM_LIST].polygon.toShape()
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -107,7 +109,7 @@ internal fun AlbumListItem(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(MaterialTheme.shapes.small),
+                    .clip(coverShape),
                 contentAlignment = Alignment.Center
             ) {
                 val coverFile = album.files.firstOrNull { it.coverAlbumId != null }
@@ -177,11 +179,13 @@ internal fun AlbumGridItem(
     }
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
 
-    // 封面圆角在共享过渡中渐变（push/pop 双向）。overlay 渲染目标端内容的实时快照，
-    // OverlayClip（clipInOverlayDuringTransition）让框架逐帧裁剪——pop 重入首帧即对端 28dp，
-    // 与 bounds 同 spec 渐变回 12dp，零门控、首帧连续。本地渲染恒为稳态 12dp（clip 在
-    // sharedElement 外层，不进 overlay 录制），非匹配瓦片/无过渡时保持 12dp。
-    val settledGridShape = MaterialTheme.shapes.medium
+    // 封面形状在共享过渡中渐变（push/pop 双向）：本页取「专辑列表」所选形状，对端取
+    // 「专辑详情」所选形状。overlay 渲染目标端内容的实时快照，OverlayClip
+    // （clipInOverlayDuringTransition）让框架逐帧裁剪——pop 重入首帧即对端形状，与 bounds
+    // 同 spec 渐变回本页形状，零门控、首帧连续。本地渲染恒为本页稳态形状（clip 在
+    // sharedElement 外层，不进 overlay 录制）。
+    val coverShapeSlot = CoverShapeSlot.ALBUM_LIST
+    val settledGridShape = LocalCoverShapes.current[coverShapeSlot].polygon.toShape()
 
     // 无封面时用角色渐变 + 首字母占位；name hash 保证同一专辑颜色稳定（无需调用点传 index）
     val roleAccent = rememberRoleAccent(album.name)
@@ -196,10 +200,10 @@ internal fun AlbumGridItem(
         Box(
             modifier = if (canUseSharedTransition) {
                 val coverSharedState = with(sharedTransitionScope) { rememberSharedContentState(key = albumCoverKey) }
-                val cornerClip = rememberCornerMorphOverlayClip(
-                    animatedVisibilityScope.transition,
-                    settledCornerDp = 12f,
-                    targetCornerDp = 28f
+                val cornerClip = rememberCoverShapeOverlayClip(
+                    transition = animatedVisibilityScope.transition,
+                    mySlot = coverShapeSlot,
+                    otherSlot = CoverShapeSlot.ALBUM_DETAIL,
                 )
                 with(sharedTransitionScope) {
                     Modifier
@@ -321,6 +325,7 @@ internal fun ArtistListItem(
 ) {
     val artistAvatarKey = createArtistAvatarSharedElementKey(artist.name)
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
+    val avatarShape = LocalCoverShapes.current[CoverShapeSlot.ARTIST_LIST].polygon.toShape()
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -344,12 +349,12 @@ internal fun ArtistListItem(
                                 rememberSharedContentState(key = artistAvatarKey),
                                 animatedVisibilityScope = animatedVisibilityScope
                             )
-                            .clip(MaterialShapes.Sunny.toShape())
+                            .clip(avatarShape)
                     }
                 } else {
                     Modifier
                         .size(48.dp)
-                        .clip(MaterialShapes.Sunny.toShape())
+                        .clip(avatarShape)
                 },
                 contentAlignment = Alignment.Center
             ) {
@@ -386,4 +391,3 @@ internal fun ArtistListItem(
         }
     }
 }
-

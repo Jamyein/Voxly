@@ -49,11 +49,26 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Width of the trailing strip occupied by the index bar, and its horizontal touch target.
- * Lists that show the bar reserve this much extra trailing content padding so their
- * content never sits underneath the letters.
+ * Width of the trailing strip owned by the index bar, and its horizontal touch target.
+ * Lists that show the bar end their content at this strip via [alphabetIndexContentPadding],
+ * so nothing sits underneath the letters and the list's own trailing margin is folded into
+ * the strip instead of being added on top of it.
+ *
+ * Kept deliberately slim (the letters are ~8dp wide): every dp here is taken from the
+ * list's trailing margin, so a wider strip visibly shifts grid columns and rows away
+ * from the trailing edge.
  */
-val AlphabetIndexBarWidth: Dp = 32.dp
+val AlphabetIndexBarWidth: Dp = 20.dp
+
+/**
+ * Trailing content padding for a list that shows the index bar. The bar's strip owns the
+ * trailing edge; the list's original margin folds into it, and is never reduced when it
+ * is already wider than the strip.
+ *
+ * @param baseEnd The list's trailing content padding when the bar is not shown.
+ */
+fun alphabetIndexContentPadding(baseEnd: Dp = 12.dp): Dp =
+    maxOf(baseEnd, AlphabetIndexBarWidth)
 
 /** Height of one letter row when the list is tall enough to spare it. */
 private val AlphabetIndexLetterHeight: Dp = 18.dp

@@ -5,6 +5,8 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import com.voxly.domain.model.CoverShapeSettings
+import com.voxly.domain.model.CoverStyleSettings
 import com.voxly.domain.model.SourceConfigurations
 
 /**
@@ -120,5 +122,7 @@ data class SettingsUiState(
     val replayGainTargetLoudness: Float = -14f,
     val scanMode: String = "TRACK_ONLY",
     val minDurationFilterEnabled: Boolean = true,
-    val lyricsTimestampFormatEnabled: Boolean = false
+    val lyricsTimestampFormatEnabled: Boolean = false,
+    val coverShapes: CoverShapeSettings = CoverShapeSettings(),
+    val coverStyles: CoverStyleSettings = CoverStyleSettings()
 )

@@ -13,7 +13,6 @@ import com.voxly.data.local.cover.CoverUriProvider
 import com.voxly.data.local.metadata.TagLibMetadataProcessor
 import com.voxly.domain.model.AlbumGroup
 import com.voxly.domain.model.AudioFile
-import com.voxly.domain.model.AudioMetadata
 import com.voxly.presentation.navigation.AlbumDetail
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -68,7 +67,16 @@ class AlbumDetailViewModel @AssistedInject constructor(
     val isRefreshing: StateFlow<Boolean> = libraryRepository.isRefreshing
 
     private var refreshJob: Job? = null
-    private val tagLibReadCache = mutableMapOf<String, AudioMetadata>()
+
+    /**
+     * Disc numbers recovered from tags when the cached [AudioFile] has none
+     * (fast scans can skip disc tags). Keyed by path and bound to the exact
+     * snapshot instance that produced the read: once the file changes in the
+     * aggregator (e.g. the user clears its disc number in the editor), the
+     * snapshot instance differs and the stale tag value must not resurrect.
+     */
+    private data class DiscTagFallback(val source: AudioFile, val discNumber: Int?)
+    private val tagLibReadCache = mutableMapOf<String, DiscTagFallback>()
 
     /** File paths currently shown, used to re-find the album if its identity is edited. */
     private var trackedPaths: Set<String> = emptySet()
@@ -147,11 +155,17 @@ class AlbumDetailViewModel @AssistedInject constructor(
         val filesWithDiscNumber = withContext(Dispatchers.Default) {
             albumGroup.files.map { file ->
                 if (file.metadata.discNumber == null) {
-                    val cached = tagLibReadCache.getOrPut(file.path) {
-                        metadataProcessor.readMetadata(file.path) ?: file.metadata
+                    val cached = tagLibReadCache[file.path]
+                    val fallback = if (cached != null && cached.source === file) {
+                        cached
+                    } else {
+                        val readDiscNumber = metadataProcessor.readMetadata(file.path)?.discNumber
+                        DiscTagFallback(file, readDiscNumber).also {
+                            tagLibReadCache[file.path] = it
+                        }
                     }
-                    if (cached.discNumber != null) {
-                        file.copy(metadata = file.metadata.copy(discNumber = cached.discNumber))
+                    if (fallback.discNumber != null) {
+                        file.copy(metadata = file.metadata.copy(discNumber = fallback.discNumber))
                     } else {
                         file
                     }

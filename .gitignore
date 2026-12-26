@@ -96,6 +96,7 @@ local.properties
 
 *.md
 !lesson.md
+!RELEASE_NOTES.md
 /app/github
 *.xml
 /github

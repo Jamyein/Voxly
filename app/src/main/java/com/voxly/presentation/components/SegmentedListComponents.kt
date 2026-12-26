@@ -45,7 +45,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -54,10 +53,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -75,14 +70,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.voxly.R
 import com.voxly.domain.model.AudioFile
+import com.voxly.domain.model.CoverShapeSlot
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
-import com.voxly.presentation.theme.MaterialShapes
+import com.voxly.presentation.theme.LocalCoverShapes
 import com.voxly.presentation.theme.VoxlyStyles
 import com.voxly.presentation.theme.emphasizedTitleMedium
 import com.voxly.presentation.theme.rememberChevronRotation
-import com.voxly.presentation.theme.rememberCoverMorphOverlayClip
+import com.voxly.presentation.theme.rememberCoverShapeOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.components.createAlbumArtSharedElementKey
 import kotlinx.coroutines.launch
@@ -93,7 +89,6 @@ private val TitleMaxWidth = 100.dp
 // Icon sizes
 private val IconSizeLarge = 24.dp   // 占位符
 private val IconSizeMedium = 18.dp  // 普通按钮
-private val IconSizeCompact = 22.dp // 仅图标按钮
 
 // List item padding
 private val CompactPadding = 8.dp
@@ -101,7 +96,6 @@ private val IconPadding = 8.dp
 private val IconTextSpacing = 4.dp
 private val ButtonHeight = 40.dp
 private val ConnectedButtonMinWidth = 56.dp
-private val ConnectedCompactButtonMinWidth = 48.dp
 private val ConnectedButtonHorizontalPadding = 12.dp
 private const val SelectedButtonWeight = 1.24f
 private const val UnselectedButtonWeight = 1.0f
@@ -195,8 +189,7 @@ data class SegmentedOption<T>(val value: T, val icon: ImageVector? = null, val l
 /**
  * 统一分段设置行：一个 SegmentedListItem 外壳，尾部控件由参数组决定（互斥，按优先级解析）：
  *  1. [checked] + [onCheckedChange]                → 开关（整行可点击切换）
- *  2. [options] + [selectedValue] + [onSelected]   → 分段按钮组（[iconOnly]=true 仅图标+tooltip；
- *                                                       [asDropdown]=true 渲染为下拉菜单）
+ *  2. [options] + [selectedValue] + [onSelected]   → 分段按钮组（[asDropdown]=true 渲染为下拉菜单）
  *  3. [infoValue]                                  → 信息行（标题 + 右侧值）
  *  4. [onClick]                                    → 可点击行
  *  5. 其他                                         → 静态行
@@ -219,7 +212,9 @@ fun SettingsRow(
     checked: Boolean? = null,
     onCheckedChange: ((Boolean) -> Unit)? = null,
     // Info
-    infoValue: String? = null
+    infoValue: String? = null,
+    // 自定义尾部内容（如形状预览）；优先级低于开关/分段/信息值
+    trailing: (@Composable () -> Unit)? = null
 ) {
     SettingsRowImpl<Any?>(
         title = title,
@@ -231,13 +226,14 @@ fun SettingsRow(
         onClick = onClick,
         checked = checked,
         onCheckedChange = onCheckedChange,
-        infoValue = infoValue
+        infoValue = infoValue,
+        trailing = trailing
     )
 }
 
 /**
  * 分段选择行：分段按钮组（[asDropdown]=false，默认）或下拉菜单（[asDropdown]=true）。
- * [options] + [selectedValue] + [onSelected] 为必填；[iconOnly]=true 按钮组仅图标 + tooltip。
+ * [options] + [selectedValue] + [onSelected] 为必填。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationStyleApi::class)
 @Composable
@@ -252,7 +248,6 @@ fun <T> SettingsRow(
     selectedValue: T,
     onSelected: (T) -> Unit,
     asDropdown: Boolean = false,
-    iconOnly: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
     SettingsRowImpl(
@@ -266,8 +261,7 @@ fun <T> SettingsRow(
         options = options,
         selectedValue = selectedValue,
         onSelected = onSelected,
-        asDropdown = asDropdown,
-        iconOnly = iconOnly
+        asDropdown = asDropdown
     )
 }
 
@@ -287,8 +281,8 @@ private fun <T> SettingsRowImpl(
     selectedValue: T? = null,
     onSelected: ((T) -> Unit)? = null,
     asDropdown: Boolean = false,
-    iconOnly: Boolean = false,
-    infoValue: String? = null
+    infoValue: String? = null,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val switchMode = checked != null && onCheckedChange != null
     // Dropdown rows may legitimately have a NULL selected value (e.g. the "follow system"
@@ -307,7 +301,6 @@ private fun <T> SettingsRowImpl(
             options = options,
             selectedValue = selectedValue,
             onSelected = onSelected,
-            iconOnly = iconOnly,
             index = index,
             count = count,
             modifier = modifier,
@@ -327,6 +320,7 @@ private fun <T> SettingsRowImpl(
                     switchMode -> Switch(checked = checked, onCheckedChange = onCheckedChange)
                     selectionMode -> SettingsDropdownTrailing(options, selectedValue, onSelected)
                     infoValue != null -> Text(infoValue, style = MaterialTheme.typography.bodyMedium)
+                    trailing != null -> trailing()
                 }
             }
         )
@@ -341,7 +335,6 @@ private fun <T> SettingsButtonGroupRow(
     options: List<SegmentedOption<T>>,
     selectedValue: T,
     onSelected: (T) -> Unit,
-    iconOnly: Boolean,
     index: Int,
     count: Int,
     modifier: Modifier,
@@ -354,7 +347,7 @@ private fun <T> SettingsButtonGroupRow(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
         leadingContent = { TitleSubtitleContent(title, subtitle, MaterialTheme.typography.bodyLarge, Modifier.widthIn(max = TitleMaxWidth)) },
-        trailingContent = { SettingsButtonGroupTrailing(options, selectedValue, onSelected, iconOnly) },
+        trailingContent = { SettingsButtonGroupTrailing(options, selectedValue, onSelected) },
         modifier = modifier.fillMaxWidth().styleable(null, VoxlyStyles.settingsRowStyle, style),
         content = {}
     )
@@ -392,13 +385,11 @@ private fun SettingsTextRow(
 private fun <T> SettingsButtonGroupTrailing(
     options: List<SegmentedOption<T>>,
     selectedValue: T,
-    onSelected: (T) -> Unit,
-    iconOnly: Boolean
+    onSelected: (T) -> Unit
 ) {
     val animatedWeights = rememberConnectedButtonWeights(
         options = options.map { it.value },
-        selectedValue = selectedValue,
-        selectedWeight = if (iconOnly) 1.18f else SelectedButtonWeight
+        selectedValue = selectedValue
     )
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         ButtonGroup(
@@ -411,49 +402,25 @@ private fun <T> SettingsButtonGroupTrailing(
                 val isSelected = option.value == selectedValue
                 val buttonModifier = Modifier
                     .weight(animatedWeights[btnIndex])
-                    .defaultMinSize(
-                        minWidth = if (iconOnly) ConnectedCompactButtonMinWidth else ConnectedButtonMinWidth,
-                        minHeight = ButtonHeight
-                    )
+                    .defaultMinSize(minWidth = ConnectedButtonMinWidth, minHeight = ButtonHeight)
                 customItem(
                     buttonGroupContent = {
                         val shapes = getConnectedButtonShapes(options, btnIndex)
-                        if (iconOnly) {
-                            val tooltipState = rememberTooltipState()
-                            Box {
-                                TooltipBox(
-                                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
-                                    tooltip = { PlainTooltip { Text(option.label ?: "") } },
-                                    state = tooltipState
-                                ) {
-                                    ToggleButton(
-                                        checked = isSelected,
-                                        onCheckedChange = { if (it) onSelected(option.value) },
-                                        modifier = buttonModifier,
-                                        contentPadding = PaddingValues(CompactPadding),
-                                        shapes = shapes
-                                    ) {
-                                        option.icon?.let { Icon(it, option.label, Modifier.size(IconSizeCompact)) }
-                                    }
-                                }
+                        ToggleButton(
+                            checked = isSelected,
+                            onCheckedChange = { if (it) onSelected(option.value) },
+                            modifier = buttonModifier,
+                            contentPadding = PaddingValues(
+                                horizontal = ConnectedButtonHorizontalPadding,
+                                vertical = CompactPadding
+                            ),
+                            shapes = shapes
+                        ) {
+                            option.icon?.let { icon ->
+                                Icon(icon, option.label, Modifier.size(IconSizeMedium))
+                                Spacer(Modifier.width(IconTextSpacing))
                             }
-                        } else {
-                            ToggleButton(
-                                checked = isSelected,
-                                onCheckedChange = { if (it) onSelected(option.value) },
-                                modifier = buttonModifier,
-                                contentPadding = PaddingValues(
-                                    horizontal = ConnectedButtonHorizontalPadding,
-                                    vertical = CompactPadding
-                                ),
-                                shapes = shapes
-                            ) {
-                                option.icon?.let { icon ->
-                                    Icon(icon, option.label, Modifier.size(IconSizeMedium))
-                                    Spacer(Modifier.width(IconTextSpacing))
-                                }
-                                Text(option.label ?: "", style = MaterialTheme.typography.labelMedium)
-                            }
+                            Text(option.label ?: "", style = MaterialTheme.typography.labelMedium)
                         }
                     },
                     menuContent = { state ->
@@ -567,18 +534,23 @@ private fun AudioFileRowCover(
 ) {
     val albumArtKey = sharedElementKey ?: createAlbumArtSharedElementKey(audioFile.path)
     // 形状渐变只发生在 overlay：`clipInOverlayDuringTransition`（OverlayClip）让框架在过渡
-    // 期间逐帧裁剪——pop 重入时 transition 初值 = 对端形状（圆角方形），首帧即连续、零门控；
-    // tab 切换无 overlay，本地渲染恒为稳态 Cookie。clip 放 sharedElement 外层（不进 overlay
-    // 录制），避免与 OverlayClip 的 morph 求交削形。
+    // 期间逐帧裁剪——pop 重入时 transition 初值 = 对端页面（编辑器）所选形状，随后与 bounds
+    // 同 spec 渐变回本页所选形状；tab 切换无 overlay，本地渲染恒为本页稳态形状。clip 放
+    // sharedElement 外层（不进 overlay 录制），避免与 OverlayClip 的 morph 求交削形。
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
-    val settledCookieShape = MaterialShapes.Cookie9Sided.toShape()
+    val coverShapeSlot = CoverShapeSlot.SONG_LIST
+    val settledShape = LocalCoverShapes.current[coverShapeSlot].polygon.toShape()
     val outerModifier = if (canUseSharedTransition) {
         val coverSharedState = with(sharedTransitionScope) { rememberSharedContentState(key = albumArtKey) }
-        val morphClip = rememberCoverMorphOverlayClip(animatedVisibilityScope.transition, settled = 0f)
+        val morphClip = rememberCoverShapeOverlayClip(
+            transition = animatedVisibilityScope.transition,
+            mySlot = coverShapeSlot,
+            otherSlot = CoverShapeSlot.METADATA_EDITOR,
+        )
         with(sharedTransitionScope) {
             Modifier
                 .size(coverSize)
-                .clip(settledCookieShape)
+                .clip(settledShape)
                 .sharedElement(
                     coverSharedState,
                     animatedVisibilityScope = animatedVisibilityScope,
@@ -589,7 +561,7 @@ private fun AudioFileRowCover(
     } else {
         Modifier
             .size(coverSize)
-            .clip(settledCookieShape)
+            .clip(settledShape)
     }
     Box(
         modifier = outerModifier,
@@ -842,36 +814,6 @@ private fun AudioFileActionsMenu(
             )
         }
     }
-}
-
-/**
- * Standard audio file list item with actions menu (full mode).
- * 与 [AudioFileStandardRow] 共用实现，仅固定展示 ⋮ 菜单。
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
-@Composable
-fun AudioFileStandardRowWithMenu(
-    audioFile: AudioFile,
-    isSelected: Boolean = false,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit = {},
-    onAction: (AudioFileAction) -> Unit,
-    modifier: Modifier = Modifier,
-    sharedElementKey: String? = null,
-    sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null
-) {
-    AudioFileStandardRow(
-        audioFile = audioFile,
-        isSelected = isSelected,
-        onClick = onClick,
-        onLongClick = onLongClick,
-        onAction = onAction,
-        modifier = modifier,
-        sharedElementKey = sharedElementKey,
-        sharedTransitionScope = sharedTransitionScope,
-        animatedVisibilityScope = animatedVisibilityScope
-    )
 }
 
 /**

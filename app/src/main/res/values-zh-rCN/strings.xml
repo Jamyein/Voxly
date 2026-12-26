@@ -492,6 +492,25 @@
     <string name="rebuild_completed_message">重建完成！已扫描 %1$d 个文件，耗时 %2$.1f 秒</string>
     <string name="rebuild_error_message">重建失败：%s</string>
 
+    <!-- Settings - Scan progress (after adding a whitelist directory) -->
+    <string name="scan_progress_title">正在扫描音乐</string>
+    <string name="scan_progress_phase_preparing">正在准备扫描…</string>
+    <string name="scan_progress_phase_finding">正在查找音乐文件…</string>
+    <string name="scan_progress_phase_reading">正在读取音乐信息…</string>
+    <string name="scan_progress_phase_saving">正在保存到媒体库…</string>
+    <string name="scan_progress_detail_directories">%1$s · %2$d/%3$d 个目录</string>
+    <string name="scan_progress_detail_files">%1$s · %2$d/%3$d 首</string>
+    <string name="scan_progress_detail_processed">%1$s · 已处理 %2$d 首</string>
+    <string name="scan_progress_cancel">取消扫描</string>
+    <string name="scan_progress_completed_title">扫描完成</string>
+    <string name="scan_progress_failed_title">扫描失败</string>
+    <string name="scan_summary_counts">新增 %1$d · 更新 %2$d · 失败 %3$d</string>
+    <string name="scan_summary_counts_with_removed">新增 %1$d · 更新 %2$d · 移除 %3$d · 失败 %4$d</string>
+    <string name="scan_completed_snackbar">扫描完成：新增 %1$d 首，更新 %2$d 首，失败 %3$d 首</string>
+    <string name="scan_completed_snackbar_with_removed">扫描完成：新增 %1$d 首，更新 %2$d 首，移除 %3$d 首，失败 %4$d 首</string>
+    <string name="scan_completed_snackbar_no_new">扫描完成：没有发现新音乐</string>
+    <string name="scan_failed_snackbar">扫描失败：%1$s</string>
+
     <!-- Settings - Network/Proxy -->
     <string name="settings_section_network">网络</string>
     <string name="settings_proxy_enabled">代理</string>
@@ -615,4 +634,23 @@
     <string name="album_layout_collection">唱片集</string>
     <string name="album_layout_label">专辑布局</string>
     <string name="alphabet_index_description">字母索引</string>
+    <string name="settings_section_cover_shape">封面形状</string>
+    <string name="settings_cover_shape_song_list">歌曲列表</string>
+    <string name="settings_cover_shape_metadata_editor">元数据编辑</string>
+    <string name="settings_cover_shape_album_list">专辑列表</string>
+    <string name="settings_cover_shape_album_detail">专辑详情</string>
+    <string name="settings_cover_shape_artist_list">艺术家列表</string>
+    <string name="settings_cover_shape_artist_detail">艺术家详情</string>
+    <string name="settings_cover_shape_picker_title">选择「%1$s」的封面形状</string>
+    <string name="settings_cover_shape_confirm">确认</string>
+    <string name="settings_cover_shape_entry_subtitle">为各页面分别选择封面形状</string>
+    <string name="settings_cover_shape_subpage_summary">为以下每个页面单独选择封面形状。默认统一为 Square，点击页面行即可修改。</string>
+    <string name="settings_section_personalization">个性化</string>
+    <string name="settings_personalization_entry_subtitle">封面样式、形状与动态专辑颜色</string>
+    <string name="settings_personalization_section_cover">封面</string>
+    <string name="settings_personalization_section_color">颜色</string>
+    <string name="settings_cover_style_metadata_editor">元数据编辑页封面</string>
+    <string name="settings_cover_style_album_detail">专辑详情页封面</string>
+    <string name="settings_cover_style_card">形状卡片</string>
+    <string name="settings_cover_style_immersive">沉浸式封面</string>
 </resources>

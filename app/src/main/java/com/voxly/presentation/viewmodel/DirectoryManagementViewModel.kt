@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.voxly.data.local.SettingsDataStore
 import com.voxly.domain.model.WhitelistDirectory
 import com.voxly.domain.repository.LibraryRepository
+import com.voxly.domain.repository.LibraryScanState
 import com.voxly.domain.repository.RefreshStrategy
 import com.voxly.domain.repository.WhitelistRepository
 import com.voxly.domain.usecase.RebuildDatabaseManager
@@ -42,6 +43,18 @@ class DirectoryManagementViewModel @Inject constructor(
 
     val rebuildState: StateFlow<RebuildDatabaseState> = rebuildDatabaseManager.rebuildState
 
+    /** Progress of the scan started after adding a whitelist directory. */
+    val scanProgress: StateFlow<LibraryScanState> = libraryRepository.scanProgress
+
+    fun cancelScan() {
+        libraryRepository.cancelTrackedScan()
+    }
+
+    /** Dismisses a finished scan result (snackbar shown / brief completion state elapsed). */
+    fun clearScanResult() {
+        libraryRepository.clearScanResult()
+    }
+
     fun rebuildDatabase() {
         Timber.tag("Voxly").i("DirectoryManagementViewModel: rebuildDatabase started")
         viewModelScope.launch {
@@ -55,7 +68,9 @@ class DirectoryManagementViewModel @Inject constructor(
             val path = getPathFromUri(directoryUri)
             if (path.isNotBlank()) {
                 whitelistRepository.addWhitelistDirectory(directoryUri.toString(), path)
-                libraryRepository.refresh(RefreshStrategy.INCREMENTAL)
+                // Progress-tracked so the settings screen can show the scan card.
+                // Removing a directory stays on the untracked refresh path.
+                libraryRepository.refreshWithProgress()
             }
         }
     }

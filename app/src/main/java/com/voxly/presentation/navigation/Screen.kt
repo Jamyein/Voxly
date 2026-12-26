@@ -23,6 +23,14 @@ data object Artists : NavKey
 @Serializable
 data object Settings : NavKey
 
+/** 设置 → 外观 → 个性化：封面样式与动态专辑颜色。 */
+@Serializable
+data object PersonalizationPage : NavKey
+
+/** 设置 → 封面形状：六个页面各自的封面形状选择子页面。 */
+@Serializable
+data object CoverShapeSettingsPage : NavKey
+
 /**
  * Routes with arguments using @Serializable data classes.
  */
@@ -40,6 +48,9 @@ data class MetadataEditor(
     // 同 memoryCacheKey → 命中内存缓存 → 共享过渡首帧直接出图，无占位闪烁。
     // 可空默认值，旧存档反序列化向后兼容。
     val coverUri: String = "",
+    // 共享封面飞入的来源页面形状槽位名（CoverShapeSlot.name；如 SONG_LIST / ARTIST_DETAIL）。
+    // 决定编辑器端共享过渡的起始形状；空串 = 没有共享封面来源（旧存档向后兼容）。
+    val coverShapeFrom: String = "",
 ) : NavKey
 
 @Serializable

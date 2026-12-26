@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.voxly.R
 import com.voxly.domain.model.ArtistListItemState
+import com.voxly.domain.model.CoverShapeSlot
 import androidx.compose.foundation.layout.aspectRatio
 import com.voxly.presentation.components.AlbumArtImage
 import com.voxly.presentation.components.CoverTransitionBridge
@@ -48,8 +49,8 @@ import com.voxly.presentation.components.createArtistAvatarSharedElementKey
 import com.voxly.presentation.components.createArtistNameSharedElementKey
 import com.voxly.presentation.icons.AppIcon
 import com.voxly.presentation.icons.appIconPainter
-import com.voxly.presentation.theme.MaterialShapes
-import com.voxly.presentation.theme.rememberAvatarOverlayClip
+import com.voxly.presentation.theme.LocalCoverShapes
+import com.voxly.presentation.theme.rememberCoverShapeOverlayClip
 import com.voxly.presentation.theme.rememberSharedElementBoundsTransform
 import com.voxly.presentation.theme.VoxlyStyles
 
@@ -64,7 +65,7 @@ internal fun ArtistListItem(
     val avatarKey = createArtistAvatarSharedElementKey(artist.name)
     val artistNameKey = createArtistNameSharedElementKey(artist.name)
     val canUseSharedTransition = sharedTransitionScope != null && animatedVisibilityScope != null
-    val avatarClip = rememberAvatarOverlayClip()
+    val avatarShape = LocalCoverShapes.current[CoverShapeSlot.ARTIST_LIST].polygon.toShape()
 
     Row(
         modifier = Modifier
@@ -75,10 +76,15 @@ internal fun ArtistListItem(
     ) {
         Box(
             modifier = if (canUseSharedTransition) {
+                val avatarClip = rememberCoverShapeOverlayClip(
+                    transition = animatedVisibilityScope.transition,
+                    mySlot = CoverShapeSlot.ARTIST_LIST,
+                    otherSlot = CoverShapeSlot.ARTIST_DETAIL,
+                )
                 with(sharedTransitionScope) {
                     Modifier
                         .size(48.dp)
-                        .clip(MaterialShapes.Sunny.toShape())
+                        .clip(avatarShape)
                         .sharedElement(
                             rememberSharedContentState(key = avatarKey),
                             animatedVisibilityScope = animatedVisibilityScope,
@@ -88,7 +94,7 @@ internal fun ArtistListItem(
             } else {
                 Modifier
                     .size(48.dp)
-                    .clip(MaterialShapes.Sunny.toShape())
+                    .clip(avatarShape)
             },
             contentAlignment = Alignment.Center
         ) {
@@ -99,7 +105,7 @@ internal fun ArtistListItem(
                     contentDescription = null,
                     size = 48.dp,
                     modifier = Modifier.fillMaxSize(),
-                    clipShape = MaterialShapes.Sunny.toShape(),
+                    clipShape = avatarShape,
                     handoffPainter = CoverTransitionBridge.coverByPath[artist.coverPath],
                     onSuccess = { result ->
                         CoverTransitionBridge.publishSource(artist.coverPath, result.painter)
@@ -161,19 +167,24 @@ internal fun ArtistGridItem(
     val interactionSource = remember { MutableInteractionSource() }
     // Press scale feedback is owned by VoxlyStyles.pressFeedbackStyle (Style-driven, layout/draw phase).
     val styleState = rememberUpdatedStyleState(interactionSource)
-    val avatarClip = rememberAvatarOverlayClip()
+    val avatarShape = LocalCoverShapes.current[CoverShapeSlot.ARTIST_LIST].polygon.toShape()
 
     Column(
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
             modifier = if (canUseSharedTransition) {
+                val avatarClip = rememberCoverShapeOverlayClip(
+                    transition = animatedVisibilityScope.transition,
+                    mySlot = CoverShapeSlot.ARTIST_LIST,
+                    otherSlot = CoverShapeSlot.ARTIST_DETAIL,
+                )
                 with(sharedTransitionScope) {
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .clickable(interactionSource = interactionSource, onClick = onClick)
-                        .clip(MaterialShapes.Sunny.toShape())
+                        .clip(avatarShape)
                         .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
                         .sharedElement(
                             rememberSharedContentState(key = avatarKey),
@@ -186,7 +197,7 @@ internal fun ArtistGridItem(
                     .fillMaxWidth()
                     .aspectRatio(1f)
                     .clickable(interactionSource = interactionSource, onClick = onClick)
-                    .clip(MaterialShapes.Sunny.toShape())
+                    .clip(avatarShape)
                     .styleable(styleState, VoxlyStyles.pressFeedbackStyle)
             },
             contentAlignment = Alignment.Center
@@ -198,7 +209,7 @@ internal fun ArtistGridItem(
                     contentDescription = null,
                     size = 200.dp,
                     modifier = Modifier.fillMaxSize(),
-                    clipShape = MaterialShapes.Sunny.toShape(),
+                    clipShape = avatarShape,
                     handoffPainter = CoverTransitionBridge.coverByPath[artist.coverPath],
                     onSuccess = { result ->
                         CoverTransitionBridge.publishSource(artist.coverPath, result.painter)
