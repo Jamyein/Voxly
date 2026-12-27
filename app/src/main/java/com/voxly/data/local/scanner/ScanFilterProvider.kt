@@ -7,12 +7,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Single-shot reader for [FilterEngine.FilterSettings] (whitelist/blacklist only).
+ * Single-shot reader for [FilterEngine.FilterSettings].
  *
- * Every ScanStrategy used to read whitelist/blacklist settings from DataStore
- * itself, duplicating the same ~10 lines. This provider reads the settings ONCE
- * per scan lifecycle so the strategies stay pure. minDuration is NOT included —
- * it is consumed at the MediaStore Cursor layer and stays inside the strategies.
+ * Reads the whitelist/blacklist/min-duration settings ONCE per scan lifecycle
+ * so the strategies stay pure. Every scan also carries the minimum-duration
+ * condition into its pre-parsing filter; the read stage still applies the full
+ * settings so cached rows react instantly to whitelist/blacklist toggles.
  */
 @Singleton
 class ScanFilterProvider @Inject constructor(
@@ -22,16 +22,18 @@ class ScanFilterProvider @Inject constructor(
     suspend fun current(): FilterEngine.FilterSettings {
         val whitelistEnabled = settingsDataStore.whitelistEnabled.first()
         val blacklistEnabled = settingsDataStore.blacklistEnabled.first()
+        val minDurationEnabled = settingsDataStore.minDurationFilterEnabled.first()
+        val minDurationMs = settingsDataStore.minDurationFilterThresholdMs.first().toLong()
         val whitelistPaths = if (whitelistEnabled) whitelistRepository.getValidWhitelistPathsOnce() else emptyList()
         val blacklistPaths = if (blacklistEnabled) whitelistRepository.getValidBlacklistPathsOnce() else emptyList()
 
         return FilterEngine.FilterSettings(
             whitelistEnabled = whitelistEnabled && whitelistPaths.isNotEmpty(),
             blacklistEnabled = blacklistEnabled && blacklistPaths.isNotEmpty(),
-            minDurationEnabled = false,
+            minDurationEnabled = minDurationEnabled,
             whitelistPaths = whitelistPaths,
             blacklistPaths = blacklistPaths,
-            minDurationMs = 0L
+            minDurationMs = minDurationMs
         )
     }
 }

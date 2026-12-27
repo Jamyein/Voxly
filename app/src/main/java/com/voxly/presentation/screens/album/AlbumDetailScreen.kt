@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -165,6 +166,8 @@ fun AlbumDetailScreen(
     // 沉浸式内容面板上沿的 root-Y（px），供共享过渡的 overlay 裁剪：过渡全程封面都在面板之下
     // （页面过渡对这两页是纯 fade，内容位置在过渡期间不变，所以上沿位置稳定）。
     val immersiveSheetTopY = remember { mutableStateOf(0f) }
+    // 沉浸式顶栏返回按钮的 root 坐标：过渡全程按钮都显示在飞行封面之上
+    val topBarExclusionRects = remember { mutableStateOf(listOf<Rect>()) }
 
     VoxlyScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -174,7 +177,12 @@ fun AlbumDetailScreen(
                 theme = TopBarTheme.Immersive,
                 title = { },
                 scrollBehavior = scrollBehavior,
-                onBack = onNavigateBack
+                onBack = onNavigateBack,
+                onNavigationIconBounds = if (immersiveCover) {
+                    { rect -> topBarExclusionRects.value = listOf(rect) }
+                } else {
+                    null
+                }
             )
         }
     ) { innerPadding ->
@@ -319,6 +327,7 @@ fun AlbumDetailScreen(
                                                 mySlot = CoverShapeSlot.ALBUM_DETAIL,
                                                 otherSlot = CoverShapeSlot.ALBUM_LIST,
                                                 sheetCutTopY = if (immersiveCover) immersiveSheetTopY else null,
+                                                topBarExclusions = if (immersiveCover) topBarExclusionRects else null,
                                             )
                                             with(sharedTransitionScope) {
                                                 Modifier.sharedElement(

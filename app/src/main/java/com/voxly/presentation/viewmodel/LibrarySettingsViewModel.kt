@@ -6,6 +6,7 @@ import com.voxly.data.local.SettingsDataStore
 import com.voxly.data.local.UiStateDataStore
 import com.voxly.domain.model.CoverShapeSettings
 import com.voxly.domain.model.CoverStyleSettings
+import com.voxly.domain.model.RootTabPreference
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -69,13 +70,14 @@ class LibrarySettingsViewModel @Inject constructor(
     }
 
     /**
-     * File browser root tab from persistent storage (DIRECTORIES or ALL)
+     * File browser root tab from persistent storage (DIRECTORIES, ALL, or
+     * [RootTabPreference.AUTO] when the user has never toggled the view).
      */
     val fileBrowserRootTab: StateFlow<String> = settingsDataStore.fileBrowserRootTab
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STATE_FLOW_TIMEOUT_MS),
-            initialValue = "DIRECTORIES"
+            initialValue = RootTabPreference.AUTO
         )
 
     val artistSeparatorEnabled: StateFlow<Boolean> = settingsDataStore.artistSeparatorEnabled

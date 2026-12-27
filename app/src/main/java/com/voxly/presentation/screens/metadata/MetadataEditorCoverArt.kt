@@ -88,6 +88,8 @@ fun AlbumArtSection(
     coverShapeFrom: CoverShapeSlot? = null,
     /** 沉浸式内容面板上沿的 root-Y（px）：过渡期间 overlay 封面在面板以下不绘制，避免层级翻转。 */
     sheetCutTopY: State<Float>? = null,
+    /** 沉浸式顶栏按钮的 root 坐标：过渡全程按钮都显示在飞行封面之上。 */
+    topBarExclusions: State<List<Rect>>? = null,
     modifier: Modifier = Modifier,
 ) {
     val coverKey = coverTag ?: filePath?.let { createAlbumArtSharedElementKey(it) }
@@ -152,6 +154,7 @@ fun AlbumArtSection(
                     mySlot = CoverShapeSlot.METADATA_EDITOR,
                     otherSlot = coverShapeFrom ?: CoverShapeSlot.SONG_LIST,
                     sheetCutTopY = sheetCutTopY,
+                    topBarExclusions = topBarExclusions,
                 )
                 val overlayClip = if (overlayClipViewport != null) {
                     remember(morphClip, overlayClipViewport) {

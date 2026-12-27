@@ -16,7 +16,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.voxly.R
@@ -86,14 +89,24 @@ fun VoxlyTopAppBar(
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     modifier: Modifier = Modifier,
-    large: Boolean = false
+    large: Boolean = false,
+    /** 可选：返回按钮的 root 坐标（沉浸式共享封面过渡时用于把按钮从飞行封面的 overlay 中扣掉）。 */
+    onNavigationIconBounds: ((Rect) -> Unit)? = null,
 ) {
     val colors = topBarColors(theme)
     val navigationIcon: @Composable () -> Unit = {
         if (onBack != null) {
             FilledTonalIconButton(
                 onClick = onBack,
-                modifier = Modifier.padding(start = 12.dp)
+                modifier = Modifier
+                    .padding(start = 12.dp)
+                    .then(
+                        if (onNavigationIconBounds != null) {
+                            Modifier.onGloballyPositioned {
+                                onNavigationIconBounds(it.boundsInRoot())
+                            }
+                        } else Modifier
+                    )
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,

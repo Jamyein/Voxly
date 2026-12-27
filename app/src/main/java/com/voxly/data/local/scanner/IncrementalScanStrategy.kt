@@ -40,7 +40,8 @@ class IncrementalScanStrategy @Inject constructor(
      */
     suspend fun scan(
         onProgress: suspend (List<AudioFile>) -> Unit,
-        progress: ScanProgressSink? = null
+        progress: ScanProgressSink? = null,
+        filterSettings: FilterEngine.FilterSettings = FilterEngine.FilterSettings.DISABLED
     ): List<AudioFile> = withContext(Dispatchers.IO) {
         Timber.tag("Voxly").i("IncrementalScanStrategy scan started")
         val scanStart = PerfLog.now()
@@ -80,17 +81,18 @@ class IncrementalScanStrategy @Inject constructor(
         //    in stages — "progressive scan results".
         val parseStart = PerfLog.now()
         progress?.onPhase(LibraryScanPhase.READING_METADATA, totalFiles = currentFiles.size)
-        val updatedFiles = if (currentFiles.isNotEmpty()) {
+        val scannedFiles = if (currentFiles.isNotEmpty()) {
             val scanned = fileProcessor.scanFilesInParallel(
                 currentFiles.map { it.first }
             ) { processed, path ->
                 progress?.onFileProcessed(processed, currentFiles.size, path)
             }
-            scanned.chunked(PROGRESS_BATCH_SIZE).forEach { batch -> onProgress(batch) }
             scanned
         } else {
             emptyList()
         }
+        val updatedFiles = FilterEngine.filterByMinDuration(scannedFiles, filterSettings)
+        updatedFiles.chunked(PROGRESS_BATCH_SIZE).forEach { batch -> onProgress(batch) }
         PerfLog.took("M2/inc.parse", parseStart, "files=${updatedFiles.size}")
 
         // 5. Deletion detection: files removed from MediaStore since the
@@ -115,7 +117,7 @@ class IncrementalScanStrategy @Inject constructor(
                 addedFiles = newFileCount,
                 updatedFiles = updatedFileCount,
                 removedFiles = removedCount,
-                failedFiles = (currentFiles.size - updatedFiles.size).coerceAtLeast(0)
+                failedFiles = (currentFiles.size - scannedFiles.size).coerceAtLeast(0)
             )
         )
 
@@ -126,11 +128,13 @@ class IncrementalScanStrategy @Inject constructor(
         PerfLog.took("M2/inc.total", scanStart, "changed=${currentFiles.size}")
 
         if (updatedFiles.isEmpty()) {
-            return@withContext retained
+            return@withContext FilterEngine.filterByMinDuration(retained, filterSettings)
         }
 
-        (retained + updatedFiles)
-            .distinctBy { it.path }
+        FilterEngine.filterByMinDuration(
+            (retained + updatedFiles).distinctBy { it.path },
+            filterSettings
+        )
             .sortedByDisplayTitle()
     }
 }

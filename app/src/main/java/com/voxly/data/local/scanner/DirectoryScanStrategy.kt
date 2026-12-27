@@ -27,7 +27,8 @@ class DirectoryScanStrategy @Inject constructor(
         directoryPaths: List<String>,
         incremental: Boolean,
         forceRefresh: Boolean,
-        progress: ScanProgressSink? = null
+        progress: ScanProgressSink? = null,
+        filterSettings: FilterEngine.FilterSettings = FilterEngine.FilterSettings.DISABLED
     ): List<AudioFile> {
         val normalizedDirs = directoryPaths
             .map { it.trimEnd('/', '\\') }
@@ -39,15 +40,16 @@ class DirectoryScanStrategy @Inject constructor(
         // forceRefresh forces a full re-read; otherwise incremental skips
         // unchanged files. A non-incremental, non-forced request is a full scan.
         return if (incremental && !forceRefresh) {
-            scanDirectoriesIncremental(normalizedDirs, progress)
+            scanDirectoriesIncremental(normalizedDirs, progress, filterSettings)
         } else {
-            scanDirectoriesFull(normalizedDirs, progress)
+            scanDirectoriesFull(normalizedDirs, progress, filterSettings)
         }
     }
 
     private suspend fun scanDirectoriesFull(
         directoryPaths: List<String>,
-        progress: ScanProgressSink?
+        progress: ScanProgressSink?,
+        filterSettings: FilterEngine.FilterSettings
     ): List<AudioFile> = withContext(Dispatchers.IO) {
         Timber.tag("Voxly").i("DirectoryScanStrategy scanDirectoriesFull: dirs=${directoryPaths.size}")
         val fullStart = PerfLog.now()
@@ -61,7 +63,7 @@ class DirectoryScanStrategy @Inject constructor(
         )
         val processed = AtomicInteger(0)
         val files = directoryPaths.filter { kotlinx.coroutines.currentCoroutineContext().isActive }.flatMap { dir ->
-            scanDirectoryInternal(dir) { path ->
+            scanDirectoryInternal(dir, filterSettings) { path ->
                 progress?.onFileProcessed(processed.incrementAndGet(), null, path)
             }
         }.distinctBy { it.path }
@@ -78,7 +80,8 @@ class DirectoryScanStrategy @Inject constructor(
 
     private suspend fun scanDirectoriesIncremental(
         directoryPaths: List<String>,
-        progress: ScanProgressSink?
+        progress: ScanProgressSink?,
+        filterSettings: FilterEngine.FilterSettings
     ): List<AudioFile> = withContext(Dispatchers.IO) {
         Timber.tag("Voxly").i("DirectoryScanStrategy scanDirectoriesIncremental: dirs=${directoryPaths.size}")
         val scanStart = PerfLog.now()
@@ -166,13 +169,15 @@ class DirectoryScanStrategy @Inject constructor(
             totalFiles = pathsNeedingRescan.size,
             totalDirectories = totalDirectories
         )
-        val updatedFiles = if (pathsNeedingRescan.isNotEmpty()) {
-            fileProcessor.scanFilesInParallel(pathsNeedingRescan) { processed, path ->
+        val scannedFiles = if (pathsNeedingRescan.isNotEmpty()) {
+            val scanned = fileProcessor.scanFilesInParallel(pathsNeedingRescan) { processed, path ->
                 progress?.onFileProcessed(processed, pathsNeedingRescan.size, path)
             }
+            scanned
         } else {
             emptyList()
         }
+        val updatedFiles = FilterEngine.filterByMinDuration(scannedFiles, filterSettings)
         PerfLog.took("M2/dir.parse", parseStart, "files=${updatedFiles.size}")
 
         val deletedPaths = purgeablePaths.map { it.path }.filter { it !in currentPaths }
@@ -180,8 +185,10 @@ class DirectoryScanStrategy @Inject constructor(
             libraryCache.removeFromCache(deletedPaths)
         }
 
-        val allFiles = (retainedFiles + updatedFiles)
-            .distinctBy { it.path }
+        val allFiles = FilterEngine.filterByMinDuration(
+            (retainedFiles + updatedFiles).distinctBy { it.path },
+            filterSettings
+        )
 
         // Only persist changed files. Retained (unchanged) files are already in
         // the DB; rewriting them would churn every FTS row via INSERT OR REPLACE.
@@ -200,7 +207,7 @@ class DirectoryScanStrategy @Inject constructor(
                 addedFiles = newFileCount,
                 updatedFiles = updatedFileCount,
                 removedFiles = deletedPaths.size,
-                failedFiles = (pathsNeedingRescan.size - updatedFiles.size).coerceAtLeast(0)
+                failedFiles = (pathsNeedingRescan.size - scannedFiles.size).coerceAtLeast(0)
             )
         )
 
@@ -232,42 +239,41 @@ class DirectoryScanStrategy @Inject constructor(
 
     private suspend fun scanDirectoryInternal(
         directoryPath: String,
+        filterSettings: FilterEngine.FilterSettings,
         onFileProcessed: ((path: String) -> Unit)? = null
     ): List<AudioFile> = withContext(Dispatchers.IO) {
         val normalizedDir = directoryPath.trimEnd('/', '\\')
 
         val relativeDir = mediaStoreDataSource.getRelativePathFromAbsolute(normalizedDir)
-        val audioFiles = if (relativeDir != null) {
+        if (relativeDir != null) {
             val storeFiles = mediaStoreDataSource.queryFromDirectory(relativeDir)
-            fastScanProcessor.enrichAll(storeFiles) { _, path ->
-                onFileProcessed?.invoke(path)
+            if (storeFiles.isNotEmpty()) {
+                val scannable = FilterEngine.filterByMinDuration(storeFiles, filterSettings)
+                return@withContext fastScanProcessor.enrichAll(scannable) { _, path ->
+                    onFileProcessed?.invoke(path)
+                }
             }
-        } else {
-            emptyList()
         }
 
-        if (audioFiles.isEmpty()) {
-            val dir = File(directoryPath)
-            if (dir.exists() && dir.isDirectory) {
-                val listed = mediaStoreDataSource.scanDirectoryRecursive(dir)
-                if (listed.isEmpty()) {
-                    val safFiles = mediaStoreDataSource.scanDirectoryViaSaf(directoryPath)
-                    if (safFiles.isNotEmpty()) {
-                        safFiles.forEach { onFileProcessed?.invoke(it.path) }
-                        return@withContext safFiles
-                    }
-                }
-                if (listed.isEmpty()) {
-                    Timber.w(TAG, "Both File.listFiles() and SAF scan returned empty for $directoryPath")
-                }
+        val dir = File(directoryPath)
+        if (dir.exists() && dir.isDirectory) {
+            val rawListed = mediaStoreDataSource.scanDirectoryRecursive(dir)
+            if (rawListed.isNotEmpty()) {
+                val listed = FilterEngine.filterByMinDuration(rawListed, filterSettings)
                 listed.forEach { onFileProcessed?.invoke(it.path) }
                 return@withContext listed
-            } else {
-                emptyList()
             }
-        } else {
-            audioFiles
+            val safFiles = FilterEngine.filterByMinDuration(
+                mediaStoreDataSource.scanDirectoryViaSaf(directoryPath),
+                filterSettings
+            )
+            if (safFiles.isNotEmpty()) {
+                safFiles.forEach { onFileProcessed?.invoke(it.path) }
+                return@withContext safFiles
+            }
+            Timber.w(TAG, "Both File.listFiles() and SAF scan returned empty for $directoryPath")
         }
+        emptyList()
     }
 
     override suspend fun scan(): List<AudioFile> {

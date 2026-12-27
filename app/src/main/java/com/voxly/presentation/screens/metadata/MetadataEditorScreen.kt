@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -316,6 +317,8 @@ fun MetadataEditorScreen(
         val onBackgroundColor = MaterialTheme.colorScheme.onBackground
         // 封面风格由个性化设置决定：沉浸式时封面通栏贴顶，内容延伸到状态栏/顶栏后面
         val immersiveCover = LocalCoverShapes.current.isImmersive(CoverShapeSlot.METADATA_EDITOR)
+        // 沉浸式顶栏按钮的 root 坐标：过渡全程按钮都显示在飞行封面之上
+        val topBarExclusionRects = remember { mutableStateOf(listOf<Rect>()) }
 
         CompositionLocalProvider(LocalLyricsScrolling provides lyricsScrolling) {
         Scaffold(
@@ -328,17 +331,17 @@ fun MetadataEditorScreen(
                     onBack = handleNavigateBack,
                     onMoreOptions = { showMoreOptionsSheet = true },
                     scrollBehavior = scrollBehavior,
-                    immersive = immersiveCover
+                    immersive = immersiveCover,
+                    topBarExclusions = topBarExclusionRects
                 )
             }
         ) { innerPadding ->
             Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (immersiveCover) Modifier
-                        else Modifier.padding(top = innerPadding.calculateTopPadding())
-                    ),
+                // 顶栏透明无底色，内容容器铺满全屏：
+                // - 沉浸式：封面从屏幕顶部开始，内容在顶栏后面；
+                // - 形状卡片：顶栏高度作为可滚动的顶部内边距放进内容里，静止时封面卡片位置与原来
+                //   一致（保留原顶栏边距），滚动时内容从透明顶栏/按钮后面滑过（不再有底色带）。
+                modifier = Modifier.fillMaxSize(),
                 tonalElevation = 0.dp
             ) {
                 MetadataEditorScaffoldContent(
@@ -354,6 +357,8 @@ fun MetadataEditorScreen(
                 modifiedFields = modifiedFields,
                 coverTag = coverTag,
                 coverShapeFrom = coverShapeFrom,
+                topBarExclusions = topBarExclusionRects,
+                topContentPadding = if (immersiveCover) 0.dp else innerPadding.calculateTopPadding(),
                 hasUnsavedChanges = hasUnsavedChanges,
                 viewModel = viewModel,
                 onTitleChange = { viewModel.updateDebouncedTextField(MetadataField.TITLE, it) },
@@ -496,6 +501,8 @@ private fun MetadataEditorScaffoldContent(
     onSave: () -> Unit,
     onSyncDebouncedFields: () -> Unit,
     floatingToolbarScrollBehavior: androidx.compose.material3.FloatingToolbarScrollBehavior,
+    topBarExclusions: State<List<Rect>>? = null,
+    topContentPadding: androidx.compose.ui.unit.Dp = 0.dp,
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
@@ -569,6 +576,8 @@ private fun MetadataEditorScaffoldContent(
                     modifiedFields = modifiedFields,
                     coverTag = coverTag,
                     coverShapeFrom = coverShapeFrom,
+                    topBarExclusions = topBarExclusions,
+                    topContentPadding = topContentPadding,
                     hasUnsavedChanges = hasUnsavedChanges,
                     viewModel = viewModel,
                     onTitleChange = onTitleChange,
@@ -667,6 +676,8 @@ private fun MetadataEditorContent(
     onSave: () -> Unit,
     onSyncDebouncedFields: () -> Unit,
     floatingToolbarScrollBehavior: androidx.compose.material3.FloatingToolbarScrollBehavior,
+    topBarExclusions: State<List<Rect>>? = null,
+    topContentPadding: androidx.compose.ui.unit.Dp = 0.dp,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -741,6 +752,7 @@ private fun MetadataEditorContent(
                     animatedContentScope = animatedVisibilityScope,
                     coverShapeFrom = coverShapeFrom,
                     sheetCutTopY = sheetTopY,
+                    topBarExclusions = topBarExclusions,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 // 沉浸式：内容面板顶部 28dp 圆角，向上叠压封面底部 28dp，形成明确的分层边界
@@ -779,7 +791,9 @@ private fun MetadataEditorContent(
                     .verticalScroll(scrollState)
                     .padding(
                         start = 16.dp,
-                        top = 16.dp,
+                        // 形状卡片：保留原顶栏的边距（顶栏高度 + 16dp），但它是滚动内容的一部分，
+                        // 滚动时封面卡片会从透明顶栏和两个圆形按钮后面滑过
+                        top = 16.dp + topContentPadding,
                         end = 16.dp,
                         bottom = 16.dp + bottomPadding
                     )
@@ -801,6 +815,7 @@ private fun MetadataEditorContent(
                     sharedTransitionScope = sharedTransitionScope,
                     animatedContentScope = animatedVisibilityScope,
                     coverShapeFrom = coverShapeFrom,
+                    topBarExclusions = topBarExclusions,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(16.dp))
@@ -1120,82 +1135,39 @@ private fun MetadataEditorTopAppBar(
     onMoreOptions: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior? = null,
     immersive: Boolean = false,
+    topBarExclusions: MutableState<List<Rect>>? = null,
     modifier: Modifier = Modifier
 ) {
-    if (immersive) {
-        // 沉浸式封面：顶栏透明叠加在通栏封面上；顶部黑色渐变 + 白色图标/标题保证可读性
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.50f),
-                            Color.Black.copy(alpha = 0.22f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        ) {
-            TopAppBar(
-                title = { },
-                scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White,
-                    actionIconContentColor = Color.White
-                ),
-                navigationIcon = {
-                    FilledTonalIconButton(
-                        onClick = onBack,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color.Black.copy(alpha = 0.35f),
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back)
-                        )
-                    }
-                },
-                actions = {
-                    // 与返回按钮一致：圆形（FilledTonalIconButton）半透明深色底 + 白色图标
-                    FilledTonalIconButton(
-                        onClick = onMoreOptions,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color.Black.copy(alpha = 0.35f),
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = stringResource(R.string.cd_more_options),
-                        )
-                    }
-                }
-            )
-        }
-        return
+    // 顶栏始终透明无底色（只有返回 + 更多两个圆形按钮）：
+    // - 沉浸式：叠在通栏封面上，半透明深色圆底 + 白色图标
+    // - 形状卡片：叠在页面内容上（封面卡片延伸到顶栏后面滚动），默认 tonal 圆底
+    // 过渡期间两个按钮的坐标通过 topBarExclusions 从飞行封面中扣除，按钮始终显示在最上层。
+    val circleColors = if (immersive) {
+        IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = Color.Black.copy(alpha = 0.35f),
+            contentColor = Color.White
+        )
+    } else {
+        IconButtonDefaults.filledTonalIconButtonColors()
     }
-
-    // The editor's content sits on a Surface (surface/onSurface tokens), and this bar may be
-    // rendered while the dynamic cover palette is active. Use the same surface token for both
-    // the rest and scrolled states so the bar always matches the content background exactly.
     TopAppBar(
+        modifier = modifier,
         title = { },
         scrollBehavior = scrollBehavior,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            scrolledContainerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-            actionIconContentColor = MaterialTheme.colorScheme.onSurface
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent
         ),
         navigationIcon = {
-            FilledTonalIconButton(onClick = onBack) {
+            FilledTonalIconButton(
+                onClick = onBack,
+                colors = circleColors,
+                modifier = if (topBarExclusions != null) {
+                    Modifier.onGloballyPositioned {
+                        recordTopBarExclusion(topBarExclusions, 0, it.boundsInRoot())
+                    }
+                } else Modifier
+            ) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.cd_back)
@@ -1203,12 +1175,36 @@ private fun MetadataEditorTopAppBar(
             }
         },
         actions = {
-            // 与返回按钮一致：同为圆形 tonal 图标按钮
-            FilledTonalIconButton(onClick = onMoreOptions) {
-                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.cd_more_options))
+            FilledTonalIconButton(
+                onClick = onMoreOptions,
+                colors = circleColors,
+                modifier = if (topBarExclusions != null) {
+                    Modifier.onGloballyPositioned {
+                        recordTopBarExclusion(topBarExclusions, 1, it.boundsInRoot())
+                    }
+                } else Modifier
+            ) {
+                Icon(
+                    Icons.Default.MoreVert,
+                    contentDescription = stringResource(R.string.cd_more_options),
+                )
             }
         }
     )
+}
+
+/** 记录顶栏某个按钮的 root 坐标（index 0=返回，1=更多），供共享封面 overlay 扣除。 */
+private fun recordTopBarExclusion(
+    state: MutableState<List<Rect>>,
+    index: Int,
+    rect: Rect,
+) {
+    val current = state.value.toMutableList()
+    while (current.size <= index) current.add(Rect.Zero)
+    if (current[index] != rect) {
+        current[index] = rect
+        state.value = current
+    }
 }
 
 data class LauncherState(

@@ -101,6 +101,8 @@ fun ProvideCoverOverlayClip(
  *   避免"飞行时封面在最上层、落位后才被面板叠压"的层级翻转。仅当前页面为沉浸式目标端时传入。
  * @param sheetCutCornerRadius 内容面板顶部圆角半径，用于把面板圆角形状从 overlay 中扣掉，
  *   使圆角缺口处仍能看到封面（与落位后的稳态一致）。
+ * @param topBarExclusions 顶栏按钮等的 root 坐标区域（px）：从飞行封面路径中扣掉，使顶栏
+ *   始终显示在封面之上，而不是落位后才被顶栏压住（按钮是圆形，按内切圆扣除）。
  */
 @Composable
 fun rememberCoverShapeOverlayClip(
@@ -109,8 +111,9 @@ fun rememberCoverShapeOverlayClip(
     otherSlot: CoverShapeSlot,
     sheetCutTopY: State<Float>? = null,
     sheetCutCornerRadius: Dp = 28.dp,
+    topBarExclusions: State<List<Rect>>? = null,
 ): OverlayClip {
-    if (sheetCutTopY == null) {
+    if (sheetCutTopY == null && topBarExclusions == null) {
         val provided = LocalCoverOverlayClips.current.firstOrNull {
             it.mySlot == mySlot && it.otherSlot == otherSlot
         }
@@ -122,6 +125,7 @@ fun rememberCoverShapeOverlayClip(
         otherSlot = otherSlot,
         sheetCutTopY = sheetCutTopY,
         sheetCutCornerRadius = sheetCutCornerRadius,
+        topBarExclusions = topBarExclusions,
     )
 }
 
@@ -132,6 +136,7 @@ private fun rememberCoverShapeOverlayClipInternal(
     otherSlot: CoverShapeSlot,
     sheetCutTopY: State<Float>? = null,
     sheetCutCornerRadius: Dp = 28.dp,
+    topBarExclusions: State<List<Rect>>? = null,
 ): OverlayClip {
     val shapes = LocalCoverShapes.current
     // 沉浸式页面在 polygonFor 里解析为直角矩形。任一端是沉浸式时不复刻形状形变：
@@ -159,12 +164,14 @@ private fun rememberCoverShapeOverlayClipInternal(
     val sheetMask = remember { AndroidPath() }
     val sheetRect = remember { AndroidRectF() }
     val cornerRadii = remember { FloatArray(8) }
+    val exclusionPath = remember { AndroidPath() }
     val sheetWidthPx = with(LocalDensity.current) {
         LocalConfiguration.current.screenWidthDp.dp.toPx()
     }
     return remember(
         morph, to, progress, androidPath, composePath, scaleMatrix, boundsRect,
         sheetMask, sheetRect, cornerRadii, sheetCutTopY, sheetCutCornerRadius, sheetWidthPx,
+        exclusionPath, topBarExclusions,
     ) {
         object : OverlayClip {
             override fun getClipPath(
@@ -197,6 +204,16 @@ private fun rememberCoverShapeOverlayClipInternal(
                         sheetMask.rewind()
                         sheetMask.addRoundRect(sheetRect, cornerRadii, AndroidPath.Direction.CW)
                         androidPath.op(sheetMask, AndroidPath.Op.DIFFERENCE)
+                    }
+                }
+                val exclusions = topBarExclusions?.value
+                if (!exclusions.isNullOrEmpty()) {
+                    for (i in exclusions.indices) {
+                        val r = exclusions[i]
+                        if (r.width <= 0f || r.height <= 0f) continue
+                        exclusionPath.rewind()
+                        exclusionPath.addOval(r.left, r.top, r.right, r.bottom, AndroidPath.Direction.CW)
+                        androidPath.op(exclusionPath, AndroidPath.Op.DIFFERENCE)
                     }
                 }
                 return composePath

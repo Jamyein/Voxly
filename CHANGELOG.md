@@ -7,6 +7,21 @@
 
 ## [Unreleased]
 
+## [1.8.0]
+
+> 1.8 系列正式版，包含 1.8.0-beta1、1.8.0-beta3 的全部更新；以下为自 beta3 以来的改动。
+
+### 变更
+
+- **文件页根标签默认** — 未手动选择过视图时，单个白名单目录直接进入歌曲列表，多个目录进入目录总览，无目录时显示全部歌曲；手动切换后始终以手动选择为准。目录与歌曲列表各自保留滚动位置，回顶按钮和底栏显隐跟随当前标签。
+- **目录总览改为分组列表** — 目录总览由卡片网格改为 Material 3 Expressive 分组列表：首尾行大圆角、Cookie9Sided 文件夹徽章、文件数胶囊，布局更紧凑。
+- **元数据编辑器透明顶栏** — 顶栏统一为透明无底色，形状卡片模式下内容从返回 / 更多按钮后方滚动通过；沉浸式封面不再铺渐变遮罩，仅保留半透明圆形按钮。
+
+### 修复
+
+- **最短时长过滤失效** — 修复未配置白名单目录或白名单为空时最短时长过滤不生效的问题；各扫描策略现在解析元数据前统一过滤，短音频不再进入缓存。
+- **沉浸式过渡遮挡按钮** — 修复元数据编辑器与专辑详情页共享封面飞入 / 返回时，顶栏返回 / 更多按钮被飞行封面遮住的问题。
+
 ## [1.8.0-beta3]
 
 > 在 1.8.0-beta1 基础上的更新，聚焦个性化封面、扫描进度反馈与首帧流畅度。
@@ -343,7 +358,8 @@
 
 - Initial public release.
 
-[Unreleased]: https://github.com/Jamyein/Voxly/compare/v1.8.0-beta3...HEAD
+[Unreleased]: https://github.com/Jamyein/Voxly/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/Jamyein/Voxly/compare/v1.7.4...v1.8.0
 [1.8.0-beta3]: https://github.com/Jamyein/Voxly/compare/v1.8.0-beta1...v1.8.0-beta3
 [1.8.0-beta1]: https://github.com/Jamyein/Voxly/compare/v1.7.4...v1.8.0-beta1
 [1.7.4]: https://github.com/Jamyein/Voxly/releases/tag/v1.7.4

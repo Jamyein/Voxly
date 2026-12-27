@@ -22,7 +22,18 @@ class FilterEngine @Inject constructor() {
         val whitelistPaths: List<String>,
         val blacklistPaths: List<String>,
         val minDurationMs: Long
-    )
+    ) {
+        companion object {
+            val DISABLED = FilterSettings(
+                whitelistEnabled = false,
+                blacklistEnabled = false,
+                minDurationEnabled = false,
+                whitelistPaths = emptyList(),
+                blacklistPaths = emptyList(),
+                minDurationMs = 0L
+            )
+        }
+    }
 
     /**
      * Result of filtering with version for cache invalidation.
@@ -57,7 +68,7 @@ class FilterEngine @Inject constructor() {
         val whitelistPrefixes = whitelistPaths?.map { it.trimEnd('/', '\\') }
         val blacklistPrefixes = blacklistPaths?.map { it.trimEnd('/', '\\') }
 
-        return files.filter { file ->
+        val pathFiltered = files.filter { file ->
             val path = file.path
 
             // Apply whitelist filter: file must be in one of the whitelist directories
@@ -80,12 +91,30 @@ class FilterEngine @Inject constructor() {
                 if (isBlacklisted) return@filter false
             }
 
-            // Apply min duration filter: file duration must be >= minDurationMs
-            if (settings.minDurationEnabled && file.duration > 0 && file.duration < settings.minDurationMs) {
-                return@filter false
-            }
-
             true
+        }
+        return filterByMinDuration(pathFiltered, settings)
+    }
+
+    companion object {
+        /**
+         * Applies only the minimum-duration condition. Used by the scan
+         * strategies before metadata parsing ("do not scan short audio") so
+         * short files never enter the cache on a fresh scan. Whitelist and
+         * blacklist intentionally stay read-stage only: the cache must keep
+         * files outside those selections so toggling them is instant.
+         *
+         * Files with an unknown duration (0) are kept, matching
+         * [applyFilters].
+         */
+        fun filterByMinDuration(
+            files: List<AudioFile>,
+            settings: FilterSettings
+        ): List<AudioFile> {
+            if (!settings.minDurationEnabled || settings.minDurationMs <= 0L) return files
+            return files.filterNot { file ->
+                file.duration > 0L && file.duration < settings.minDurationMs
+            }
         }
     }
 

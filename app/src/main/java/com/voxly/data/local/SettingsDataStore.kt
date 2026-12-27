@@ -30,6 +30,7 @@ import com.voxly.domain.model.CoverStyleSettings
 import com.voxly.domain.model.DEFAULT_COVER_SHAPE_ID
 import com.voxly.domain.model.DataSourceConfig
 import com.voxly.domain.model.DataSourceType
+import com.voxly.domain.model.RootTabPreference
 import com.voxly.domain.model.SourceConfigurations
 import com.voxly.domain.model.SourceTypeConfig
 import timber.log.Timber
@@ -948,11 +949,12 @@ class SettingsDataStore @Inject constructor(
     // ==================== File Browser Settings ====================
 
     /**
-     * File browser root tab preference flow (DIRECTORIES or ALL)
+     * File browser root tab preference flow. [RootTabPreference.AUTO] means the user never
+     * picked a view, so the presentation layer derives the default from the whitelist size.
      */
     val fileBrowserRootTab: Flow<String> = context.settingsDataStore.data
         .map { preferences ->
-            preferences[Theme.FILE_BROWSER_ROOT_TAB] ?: "DIRECTORIES"
+            preferences[Theme.FILE_BROWSER_ROOT_TAB] ?: RootTabPreference.AUTO
         }
 
     /**

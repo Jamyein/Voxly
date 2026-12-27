@@ -18,11 +18,17 @@ class GlobalScanStrategy @Inject constructor(
 
     override suspend fun scan(): List<AudioFile> = scan(progress = null)
 
-    suspend fun scan(progress: ScanProgressSink?): List<AudioFile> = withContext(Dispatchers.IO) {
+    suspend fun scan(
+        progress: ScanProgressSink?,
+        filterSettings: FilterEngine.FilterSettings = FilterEngine.FilterSettings.DISABLED
+    ): List<AudioFile> = withContext(Dispatchers.IO) {
         Timber.tag("Voxly").i("GlobalScanStrategy scan started")
 
         progress?.onPhase(LibraryScanPhase.FINDING_FILES)
-        val files = mediaStoreDataSource.queryAll()
+        val files = FilterEngine.filterByMinDuration(
+            mediaStoreDataSource.queryAll(),
+            filterSettings
+        )
         val totalFiles = files.size
         progress?.onPhase(LibraryScanPhase.READING_METADATA, totalFiles = totalFiles)
         val enriched = fastScanProcessor.enrichAll(files) { processed, path ->

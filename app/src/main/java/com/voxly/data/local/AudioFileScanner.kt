@@ -313,6 +313,7 @@ class AudioFileScanner @Inject constructor(
         forceRefresh: Boolean = false,
         progress: ScanProgressSink? = null
     ): List<AudioFile> = scanMutex.withLock {
+        val filterSettings = scanFilterProvider.current()
         val servedFromCache = hasCachedData() && !incremental && !forceRefresh
 
         val files = when {
@@ -320,7 +321,8 @@ class AudioFileScanner @Inject constructor(
                 directoryPaths,
                 incremental,
                 forceRefresh,
-                progress
+                progress,
+                filterSettings
             )
             incremental && hasCachedData() -> {
                 // Progressive scan path: intermediate batches are written to
@@ -330,7 +332,8 @@ class AudioFileScanner @Inject constructor(
                         libraryCache.updateCache(batch)
                         libraryCache.bumpCacheVersion()
                     },
-                    progress = progress
+                    progress = progress,
+                    filterSettings = filterSettings
                 )
             }
             else -> {
@@ -341,7 +344,7 @@ class AudioFileScanner @Inject constructor(
                         return@withLock libraryCache.getCachedAudioFilesOnce()
                     }
                 }
-                globalScanStrategy.scan(progress)
+                globalScanStrategy.scan(progress, filterSettings)
             }
         }
 

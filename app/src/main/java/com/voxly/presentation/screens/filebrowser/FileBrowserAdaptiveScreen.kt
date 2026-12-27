@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
@@ -60,6 +62,7 @@ import com.voxly.core.util.Constants
 import com.voxly.data.local.FileSortOption
 import com.voxly.domain.model.AudioFile
 import com.voxly.domain.model.RootTab
+import com.voxly.domain.model.RootTabPreference
 import com.voxly.presentation.components.LocalBottomBarVisibilityController
 import com.voxly.presentation.components.TopBarTheme
 import com.voxly.presentation.components.VoxlyTopAppBar
@@ -155,28 +158,32 @@ fun FileBrowserAdaptiveScreen(
     val hasWhitelistDirectories = scanUiState.hasWhitelistDirectories
     val selectedFilesState = viewModel.selectedFiles.collectAsStateWithLifecycle()
     val selectedFiles = selectedFilesState.value
-    val rootTabString by settingsViewModel.fileBrowserRootTab.collectAsStateWithLifecycle(initialValue = RootTab.DIRECTORIES.name)
+    val rootTabPreference by settingsViewModel.fileBrowserRootTab.collectAsStateWithLifecycle(
+        initialValue = RootTabPreference.AUTO
+    )
     val currentSortOption by scanViewModel.currentFileSortOption.collectAsStateWithLifecycle()
-    val effectiveRootTab = if (hasWhitelistDirectories) {
-        try {
-            RootTab.valueOf(rootTabString)
-        } catch (e: IllegalArgumentException) {
-            RootTab.DIRECTORIES
-        }
-    } else {
-        RootTab.ALL
-    }
+    // A single whitelist directory defaults to its song list; an explicit toggle always wins.
+    val effectiveRootTab = RootTabPreference.resolve(rootTabPreference, selectedDirectories.size)
 
     var showSearchSheet by remember { mutableStateOf(false) }
 
-    val listState = rememberLazyGridState()
+    val audioGridState = rememberLazyGridState()
+    val directoryListState = rememberLazyListState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val isSelectionMode = selectedFiles.isNotEmpty()
 
     SelectionModeHaptics(isSelectionMode)
 
-    val canScrollToTop by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 }
+    // The back-to-top FAB and the pinned bottom bar follow whichever tab is on screen.
+    val canScrollToTop by remember(effectiveRootTab) {
+        derivedStateOf {
+            val firstVisibleIndex = if (effectiveRootTab == RootTab.DIRECTORIES) {
+                directoryListState.firstVisibleItemIndex
+            } else {
+                audioGridState.firstVisibleItemIndex
+            }
+            firstVisibleIndex > 0
+        }
     }
 
     // Get the bottom-bar visibility controller (provided by the host Scaffold via
@@ -283,7 +290,8 @@ fun FileBrowserAdaptiveScreen(
                     viewModel.toggleFileSelection(audioFile.path)
                 }
             },
-            listState = listState,
+            audioGridState = audioGridState,
+            directoryListState = directoryListState,
             currentSortOption = currentSortOption,
             onSortOptionChange = { settingsViewModel.setFileBrowserSortOption(it.name) },
             onShowSearchSheet = { showSearchSheet = !showSearchSheet },
@@ -366,7 +374,8 @@ private fun FileBrowserListPane(
     selectedFilesState: State<Set<String>>,
     onFileClick: (AudioFile) -> Unit,
     onFileLongClick: (AudioFile) -> Unit,
-    listState: LazyGridState,
+    audioGridState: LazyGridState,
+    directoryListState: LazyListState,
     currentSortOption: FileSortOption,
     onSortOptionChange: (FileSortOption) -> Unit,
     onShowSearchSheet: () -> Unit,
@@ -457,7 +466,7 @@ private fun FileBrowserListPane(
                             }
                         },
                         scrollBehavior = scrollBehavior,
-                        listState = listState,
+                        listState = directoryListState,
                         bottomPadding = 16.dp
                     )
                 } else {
@@ -477,7 +486,7 @@ private fun FileBrowserListPane(
                             }
                         },
                         scrollBehavior = scrollBehavior,
-                        listState = listState,
+                        listState = audioGridState,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope
                     )
@@ -498,7 +507,11 @@ private fun FileBrowserListPane(
                         onClick = {
                             coroutineScope.launch {
                                 launch { scrollBehavior.animateExpand() }
-                                listState.animateScrollToItem(0)
+                                if (effectiveRootTab == RootTab.DIRECTORIES) {
+                                    directoryListState.animateScrollToItem(0)
+                                } else {
+                                    audioGridState.animateScrollToItem(0)
+                                }
                             }
                         },
                         containerColor = MaterialTheme.colorScheme.primaryContainer,

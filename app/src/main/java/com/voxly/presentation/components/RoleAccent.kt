@@ -96,3 +96,34 @@ fun RoleGradientBadge(
         )
     }
 }
+
+/**
+ * Cookie9Sided badge with a flat tonal background (no gradient) and a centered icon.
+ * Defaults to the scheme's secondary tonal role: secondaryContainer / onSecondaryContainer.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun TonalBadge(
+    painter: Painter,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    badgeSize: Dp = 30.dp,
+    iconSize: Dp = 16.dp,
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer
+) {
+    Box(
+        modifier = modifier
+            .size(badgeSize)
+            .clip(MaterialShapes.Cookie9Sided.toShape())
+            .background(containerColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painter,
+            contentDescription = contentDescription,
+            tint = contentColor,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}

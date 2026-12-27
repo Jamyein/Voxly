@@ -60,8 +60,8 @@ android {
         minSdk = 30
         //noinspection OldTargetApi
         targetSdk = 37
-        versionCode = 78
-        versionName = "1.8.0-beta3"
+        versionCode = 79
+        versionName = "1.8.0"
 
         @Suppress("DEPRECATION")
         resourceConfigurations += listOf("en", "zh-rCN")
